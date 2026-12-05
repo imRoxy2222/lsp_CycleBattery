@@ -3,6 +3,8 @@ package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed
 import android.os.Build
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.ColorOSFluidCloudPolicy
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.ColorOSShadePolicy
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.HyperOSIslandPolicy
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.HyperOSShadePolicy
 import java.util.Locale
 
 /**
@@ -16,6 +18,8 @@ object RingVisibilityPolicies {
 
     private val COLOROS_BRANDS = setOf("oppo", "oneplus", "realme", "oplus")
 
+    private val HYPEROS_BRANDS = setOf("xiaomi", "redmi", "poco")
+
     fun forDevice(): List<RingVisibilityPolicy> {
         val brand = Build.BRAND.orEmpty().lowercase(Locale.US)
         val manufacturer = Build.MANUFACTURER.orEmpty().lowercase(Locale.US)
@@ -24,6 +28,13 @@ object RingVisibilityPolicies {
             return listOf(
                 ColorOSFluidCloudPolicy(),
                 ColorOSShadePolicy(),
+            )
+        }
+
+        if (brand in HYPEROS_BRANDS || manufacturer in HYPEROS_BRANDS) {
+            return listOf(
+                HyperOSShadePolicy(),
+                HyperOSIslandPolicy(),
             )
         }
 
