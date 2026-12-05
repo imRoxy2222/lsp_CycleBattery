@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">环形电量</string>
-    <string name="module_description">ColorOS 17 状态栏环形电量：可自定义大小、位置、线条粗细与普通/充电/低电量三态颜色。作用域已静态锁定为系统界面。</string>
+    <string name="module_description">"安卓通用环形电量,仿Flyme风格,可自行调整大小/位置/颜色/粗细,非HyperOS/ColorOS'灵动岛'隐藏需按README自行适配"</string>
 </resources>
