@@ -16,6 +16,9 @@
 -keep class io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.MainHook { *; }
 -keep class io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.CameraRingView { *; }
 -keep class io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.BatteryConfig { *; }
+-keep class io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.RingVisibilityPolicy { *; }
+-keep class io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.RingVisibilityPolicies { *; }
+-keep class io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.** { *; }
 -keepclassmembers class io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.** { *; }
 
 # ==== libxposed service ====

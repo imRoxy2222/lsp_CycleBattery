@@ -1,0 +1,34 @@
+package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed
+
+import android.os.Build
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.ColorOSFluidCloudPolicy
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.ColorOSShadePolicy
+import java.util.Locale
+
+/**
+ * 按机型选择电量环可见性策略。
+ *
+ * 各厂商的适配实现统一放在 xposed.adapt 包下；新增机型时在 adapt 包中
+ * 创建新的 [RingVisibilityPolicy] 实现，并在这里返回即可。
+ * 未匹配的机型返回空列表，电量环保持默认行为（仅全屏时隐藏）。
+ */
+object RingVisibilityPolicies {
+
+    private val COLOROS_BRANDS = setOf("oppo", "oneplus", "realme", "oplus")
+
+    fun forDevice(): List<RingVisibilityPolicy> {
+        val brand = Build.BRAND.orEmpty().lowercase(Locale.US)
+        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase(Locale.US)
+
+        if (brand in COLOROS_BRANDS || manufacturer in COLOROS_BRANDS) {
+            return listOf(
+                ColorOSFluidCloudPolicy(),
+                ColorOSShadePolicy(),
+            )
+        }
+
+        // ==== 其他机型适配入口 ====
+        // 例：return listOf(MyDeviceCapsulePolicy())
+        return emptyList()
+    }
+}

@@ -72,6 +72,13 @@ class MainHook : XposedModule() {
     @Volatile
     private var lastTopAppHidesStatusBar: Boolean = false
 
+    /** 当前机型适配的可见性策略（空表示仅全屏时隐藏） */
+    private var visibilityPolicies: List<RingVisibilityPolicy> = emptyList()
+
+    /** 按策略当前是否应隐藏电量环（悬浮窗重建时回放） */
+    @Volatile
+    private var policyHidden: Boolean = false
+
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         super.onModuleLoaded(param)
         log(Log.INFO, TAG, "module loaded, process=${param.processName}")
@@ -97,6 +104,7 @@ class MainHook : XposedModule() {
 
             registerPrefsListener()
             hostClassLoader = param.defaultClassLoader
+            attachVisibilityPolicies(param.defaultClassLoader)
             hookApplicationCreate()
             hookCommandQueueTopAppHides()
         } catch (t: Throwable) {
@@ -218,6 +226,82 @@ class MainHook : XposedModule() {
     }
 
     // ------------------------------------------------------------------
+    // 机型可见性策略（RingVisibilityPolicy）
+    // ------------------------------------------------------------------
+
+    /**
+     * 按机型安装可见性策略。策略在 SystemUI 启动早期安装 Hook，
+     * 以便捕获宿主启动阶段创建的胶囊状态对象。
+     */
+    private fun attachVisibilityPolicies(hostClassLoader: ClassLoader) {
+        try {
+            val policies = RingVisibilityPolicies.forDevice()
+            if (policies.isEmpty()) {
+                log(Log.INFO, TAG, "no ring visibility policy for this device")
+                return
+            }
+            for (policy in policies) {
+                try {
+                    policy.attach(this, hostClassLoader) { refreshPolicyHiddenState() }
+                    log(Log.INFO, TAG, "attached ring visibility policy: ${policy.name}")
+                } catch (t: Throwable) {
+                    log(Log.WARN, TAG, "attach policy ${policy.name} failed", t)
+                }
+            }
+            visibilityPolicies = policies
+        } catch (t: Throwable) {
+            log(Log.ERROR, TAG, "attach visibility policies failed", t)
+        }
+    }
+
+    /** 策略状态可能变化：切回主线程重算并推送给悬浮窗 */
+    private fun refreshPolicyHiddenState() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            pushPolicyHiddenState()
+        } else {
+            mainHandler.post { pushPolicyHiddenState() }
+        }
+    }
+
+    private fun pushPolicyHiddenState() {
+        try {
+            var hide = false
+            for (policy in visibilityPolicies) {
+                try {
+                    if (policy.shouldHide()) {
+                        hide = true
+                        break
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            policyHidden = hide
+            overlayView?.let { view ->
+                val m = view.javaClass.getMethod(
+                    "setPolicyHidden",
+                    Boolean::class.javaPrimitiveType,
+                )
+                m.invoke(view, hide)
+            }
+        } catch (t: Throwable) {
+            log(Log.WARN, TAG, "push policy hidden state failed", t)
+        }
+    }
+
+    /** 悬浮窗（重新）创建时回放当前策略状态 */
+    private fun applyPolicyHiddenState(view: View) {
+        try {
+            val m = view.javaClass.getMethod(
+                "setPolicyHidden",
+                Boolean::class.javaPrimitiveType,
+            )
+            m.invoke(view, policyHidden)
+        } catch (t: Throwable) {
+            log(Log.WARN, TAG, "apply policy hidden state failed", t)
+        }
+    }
+
+    // ------------------------------------------------------------------
     // 悬浮窗管理
     // ------------------------------------------------------------------
 
@@ -286,6 +370,7 @@ class MainHook : XposedModule() {
         }
         applyViewConfig(created)
         applyFullscreenState(created)
+        applyPolicyHiddenState(created)
     }
 
     /**

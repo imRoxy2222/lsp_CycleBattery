@@ -46,6 +46,9 @@ public class CameraRingView extends View {
     // ---- 全屏状态：顶部应用请求隐藏状态栏（沉浸式全屏内容）时为 true，电量环不绘制 ----
     private volatile boolean topAppHidesStatusBar = false;
 
+    // ---- 机型策略状态：由 MainHook 按 RingVisibilityPolicy 计算（如流体云显示）时为 true，电量环不绘制 ----
+    private volatile boolean policyHidden = false;
+
     private final Paint levelPaint;
     private final RectF ringRect = new RectF();
 
@@ -84,6 +87,15 @@ public class CameraRingView extends View {
      */
     public void setTopAppHidesStatusBar(boolean hides) {
         topAppHidesStatusBar = hides;
+        postInvalidate();
+    }
+
+    /**
+     * 由 MainHook 通过反射调用：按当前机型的 RingVisibilityPolicy 计算，
+     * 状态栏区域被其他内容占用（如 ColorOS 流体云胶囊）时为 true，电量环让位隐藏。
+     */
+    public void setPolicyHidden(boolean hidden) {
+        policyHidden = hidden;
         postInvalidate();
     }
 
@@ -151,6 +163,10 @@ public class CameraRingView extends View {
     private void drawRing(Canvas canvas) {
         // 顶部应用隐藏了状态栏（沉浸式全屏内容）时不显示电量环
         if (topAppHidesStatusBar) {
+            return;
+        }
+        // 机型策略要求隐藏（如流体云胶囊正在显示）时不显示电量环
+        if (policyHidden) {
             return;
         }
         // 横屏时不显示电量环
