@@ -46,6 +46,9 @@ internal object PolicyReflect {
     fun invokeFloat(target: Any, name: String): Float? =
         (invokeMethod(target, name) as? Number)?.toFloat()
 
+    /** 反射调用无参方法（任意返回类型），供状态流等通用场景使用 */
+    fun invoke(target: Any, name: String): Any? = invokeMethod(target, name)
+
     private fun invokeMethod(target: Any, name: String): Any? {
         val key = "${target.javaClass.name}#$name"
         val method = when (val cached = methodCache[key]) {

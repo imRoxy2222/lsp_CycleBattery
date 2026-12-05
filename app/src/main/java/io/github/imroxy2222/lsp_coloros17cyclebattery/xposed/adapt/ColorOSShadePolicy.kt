@@ -13,13 +13,14 @@ import java.util.concurrent.CopyOnWriteArrayList
  * ColorOS 状态栏下拉（通知中心 / 控制中心）适配。
  *
  * 从屏幕顶端下滑后，状态栏区域会被下拉面板覆盖，此时电量环让位隐藏：
- *  - 左侧下滑（通知中心）：`NotificationPanelViewController#isPanelExpanded()`
+ *  - 左侧下滑（通知中心）：`NotificationPanelViewController#mExpandedFraction`
+ *    （public 字段，拖动每一帧更新），并兼容 `isPanelExpanded()`
  *  - 右侧下滑（控制中心）：`OplusSeparateQSManager#isQsVisible()`，
  *    即 ColorOS 分离式 QS 插件当前是否可见
- * 旧版本缺少上述方法时回退为通知面板 `getExpandedFraction() > 0`。
  *
  * 事件源：
- *  - 通知中心：`NotificationPanelViewController#setExpandedHeight` / `setExpandedFraction`
+ *  - 通知中心：`NotificationPanelViewController#setExpandedHeightInternal` /
+ *    `setExpandedHeight` / `setExpandedFraction`（ColorOS 17 中拖动主要走 Internal）
  *  - 控制中心：`OplusQSRootViewComponent#updatePanelExpanded`（内部会切换 QS View 可见性）
  *  - 补充：`OplusSeparateQSManager#expandQSPanel` / `collapseQSPanel`
  *
@@ -63,7 +64,11 @@ internal class ColorOSShadePolicy :
     override fun eventHookSpecs(): List<EventHookSpec> = listOf(
         EventHookSpec(
             className = PANEL_VIEW_CONTROLLER,
-            methodNames = setOf("setExpandedHeight", "setExpandedFraction"),
+            methodNames = setOf(
+                "setExpandedHeight",
+                "setExpandedHeightInternal",
+                "setExpandedFraction",
+            ),
         ),
         EventHookSpec(
             className = QS_ROOT_VIEW_COMPONENT,
@@ -103,6 +108,9 @@ internal class ColorOSShadePolicy :
     }
 
     private fun readExpanded(panel: Any): Boolean {
+        // 通知中心：拖动过程中的实时展开比例（ColorOS 17 中为 public 字段，随每一帧更新）
+        val expandedFraction = readField(panel, "mExpandedFraction") as? Float
+        if (expandedFraction != null && expandedFraction > MIN_VISIBLE_FRACTION) return true
         // 通知中心：通知面板展开状态
         if (invokeBoolean(panel, "isPanelExpanded") == true) return true
         // 控制中心：QS 面板的规范展开状态（ShadeRepository.legacyIsQsExpanded）
@@ -110,7 +118,7 @@ internal class ColorOSShadePolicy :
             if (invokeBoolean(qsController, "getExpanded") == true) return true
             if (invokeBoolean(qsController, "isQsVisible") == true) return true
         }
-        // 兼容缺少上述方法的版本：用通知面板展开比例判断
+        // 兼容缺少上述成员的版本：用通知面板展开比例判断
         val fraction = invokeFloat(panel, "getExpandedFraction") ?: 0f
         return fraction > MIN_VISIBLE_FRACTION
     }
