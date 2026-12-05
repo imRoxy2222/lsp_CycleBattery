@@ -156,13 +156,14 @@ jobs:
       # 发布到 LSPosed 官方模块仓库（Xposed-Modules-Repo）
       # 仓库索引规则（官方 bot）：Release 附件含 .apk，tag 名必须为 VersionCode-VersionName（如 11-1.0）
       # 说明：
-      #   - 仓库内容（README/SOURCE/SUMMARY/描述）由本地 git 区
-      #     D:/Code/jadx/apk/color17_system/lsp_modules_repo 手动管理，CI 不触碰
+      #   - README 由 sync-module-readme.yml 在根 README 变更时自动同步
+      #   - SOURCE/SUMMARY/描述等仍由本地 git 区手动管理，CI 不触碰
       #   - 修改仓库描述需要 Administration 权限（Contents 不够），描述请在网页端设置
       # 需要 Secret：MODULE_REPO_TOKEN —— 对该模块仓库有 Contents: Read/Write 权限的 Token
       - name: 发布到 LSPosed 模块仓库
         env:
           GH_TOKEN: ${{ secrets.MODULE_REPO_TOKEN }}
+          MAIN_REPO_TOKEN: ${{ github.token }}
           MODULE_REPO: Xposed-Modules-Repo/io.github.imroxy2222.lsp_coloros17cyclebattery
         run: |
           set -euo pipefail
@@ -174,6 +175,17 @@ jobs:
           TAG_LSP="${APK_VC}-${APK_VN}"
           APK=app/build/outputs/apk/release/app-release.apk
 
+          # 复用源码仓库 Release 的完整说明（含 commit 列表与 Full Changelog），保证两边一致
+          MAIN_BODY=$(GH_TOKEN="$MAIN_REPO_TOKEN" gh release view "$TAG_NAME" \
+            --repo "$GITHUB_REPOSITORY" --json body -q .body 2>/dev/null || true)
+          if [ -z "$MAIN_BODY" ]; then
+            MAIN_BODY="${RELEASE_BODY:-}"
+          fi
+          NOTES="对应源码版本: ${TAG_NAME}（versionCode: ${APK_VC} / versionName: ${APK_VN}）
+          ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG_NAME}
+
+          ${MAIN_BODY}"
+
           # 创建 Release：tag 自动指向默认分支 HEAD，附件为 APK
           if gh release view "$TAG_LSP" --repo "$MODULE_REPO" > /dev/null 2>&1; then
             echo "::error::LSPosed 仓库已存在 tag $TAG_LSP 的 Release（重复发布？）"
@@ -182,7 +194,5 @@ jobs:
           gh release create "$TAG_LSP" "$APK" \
             --repo "$MODULE_REPO" \
             --title "环形电量 v${APK_VN} (${TAG_NAME})" \
-            --notes "versionCode: ${APK_VC} / versionName: ${APK_VN}
-
-          对应源码版本: ${TAG_NAME}"
+            --notes "$NOTES"
           echo "已发布到 LSPosed 模块仓库：tag=$TAG_LSP"

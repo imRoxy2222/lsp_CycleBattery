@@ -1,0 +1,58 @@
+name: Sync LSPosed README
+
+# 根目录 README.md 变更并 push 到 master 时，自动同步到 LSPosed 模块仓库。
+# 模块仓库：Xposed-Modules-Repo/io.github.imroxy2222.lsp_coloros17cyclebattery
+# 需要 Secret：MODULE_REPO_TOKEN（对该模块仓库有 Contents: Read/Write 权限）
+on:
+  push:
+    branches: [master]
+    paths:
+      - README.md
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 同步 README 到 LSPosed 模块仓库
+        env:
+          GH_TOKEN: ${{ secrets.MODULE_REPO_TOKEN }}
+          MODULE_REPO: Xposed-Modules-Repo/io.github.imroxy2222.lsp_coloros17cyclebattery
+          MODULE_BRANCH: master
+        run: |
+          set -euo pipefail
+
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::warning::未配置 MODULE_REPO_TOKEN，跳过 README 同步"
+            exit 0
+          fi
+
+          LOCAL_B64=$(base64 -w0 README.md)
+          CURRENT_SHA=$(gh api "repos/${MODULE_REPO}/contents/README.md" --jq .sha 2>/dev/null || true)
+
+          if [ -n "$CURRENT_SHA" ]; then
+            CURRENT_B64=$(gh api "repos/${MODULE_REPO}/contents/README.md" --jq .content | tr -d '\n')
+            if [ "$CURRENT_B64" = "$LOCAL_B64" ]; then
+              echo "README 已是最新，无需同步"
+              exit 0
+            fi
+          fi
+
+          ARGS=(
+            -X PUT "repos/${MODULE_REPO}/contents/README.md"
+            -f "message=docs: sync README from ${GITHUB_REPOSITORY}@${GITHUB_SHA:0:7}"
+            -f "content=${LOCAL_B64}"
+            -f "branch=${MODULE_BRANCH}"
+          )
+          if [ -n "$CURRENT_SHA" ]; then
+            ARGS+=(-f "sha=${CURRENT_SHA}")
+          fi
+
+          gh api "${ARGS[@]}" > /dev/null
+          echo "README 已同步到 ${MODULE_REPO}（${MODULE_BRANCH}）"
