@@ -136,7 +136,7 @@ jobs:
           fi
           {
             echo 'RELEASE_BODY<<EOF'
-            echo "版本 ${TAG}（versionName 1.0）"
+            echo "版本 ${TAG}（versionName ${APK_VN}）"
             if [ -n "$COMMITS" ]; then
               echo "$COMMITS"
             fi
