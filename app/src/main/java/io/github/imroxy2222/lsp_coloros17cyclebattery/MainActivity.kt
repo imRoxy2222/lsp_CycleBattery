@@ -38,10 +38,12 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -324,6 +326,11 @@ private fun SliderRow(
     // 拖动期间使用本地值，松手才写入，避免频繁 IPC
     var local by remember(value) { mutableStateOf(value) }
     var text by remember(value) { mutableStateOf(formatNum(value, decimals)) }
+    // SliderState 由滑条自身维护拖动过程；外部值变化（输入框/配置同步）时再校准
+    val sliderState = remember { SliderState(local, 0, range) }
+    LaunchedEffect(local) {
+        if (sliderState.value != local) sliderState.value = local
+    }
 
     fun commitText() {
         val parsed = text.toFloatOrNull()?.coerceIn(range.start, range.endInclusive)
@@ -366,12 +373,11 @@ private fun SliderRow(
             }
         }
         Slider(
-            value = local,
+            state = sliderState,
             onValueChange = {
                 local = it
                 text = formatNum(it, decimals)
             },
-            valueRange = range,
             onValueChangeFinished = { onCommit(local) },
         )
     }

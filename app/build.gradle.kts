@@ -127,6 +127,9 @@ android {
         jniLibs {
             // DexKit 要求 so 以解压形式存在，Xposed 环境才能 System.load
             useLegacyPackaging = true
+            // libandroidx.graphics.path 自带符号信息、无对应 strip 工具可处理，
+            // 显式保留以避免 "Unable to strip ..." 打包警告
+            keepDebugSymbols += "**/libandroidx.graphics.path.so"
         }
     }
     buildFeatures {
