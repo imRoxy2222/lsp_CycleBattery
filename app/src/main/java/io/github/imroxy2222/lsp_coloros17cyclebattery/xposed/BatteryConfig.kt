@@ -23,14 +23,14 @@ object BatteryConfig {
     const val KEY_LOW_LEVEL = "low_level_threshold"
 
     const val DEFAULT_ENABLED = true
-    const val DEFAULT_SIZE_DP = 60f
+    const val DEFAULT_SIZE_DP = 27f
     const val DEFAULT_OFFSET_X_DP = 0f
-    const val DEFAULT_OFFSET_Y_DP = 0f
-    const val DEFAULT_STROKE_DP = 2.5f
-    const val DEFAULT_COLOR_NORMAL = 0xFFFFFFFF.toInt()
-    const val DEFAULT_COLOR_CHARGING = 0xFF34C759.toInt()
-    const val DEFAULT_COLOR_LOW = 0xFFFF3B30.toInt()
-    const val DEFAULT_LOW_LEVEL = 20
+    const val DEFAULT_OFFSET_Y_DP = 1.5f
+    const val DEFAULT_STROKE_DP = 3.5f
+    const val DEFAULT_COLOR_NORMAL = 0xFF2196F3.toInt()
+    const val DEFAULT_COLOR_CHARGING = 0xFF31CA56.toInt()
+    const val DEFAULT_COLOR_LOW = 0xFF2196F3.toInt()
+    const val DEFAULT_LOW_LEVEL = 30
 
     /** 电量环外径上下限（dp，圆心为摄像头切孔中心） */
     const val SIZE_MIN_DP = 20f
