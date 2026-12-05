@@ -262,8 +262,9 @@ class MainHook : XposedModule() {
     // ------------------------------------------------------------------
 
     /**
-     * 按机型安装可见性策略。策略在 SystemUI 启动早期安装 Hook，
-     * 以便捕获宿主启动阶段创建的胶囊状态对象。
+     * 按机型安装可见性策略。策略优先 Hook 宿主的状态变更方法做事件驱动，
+     * 仅在事件源未命中时回退到 200/250ms 轮询；
+     * 策略在 SystemUI 启动早期安装 Hook，以便捕获启动阶段创建的宿主对象。
      */
     private fun attachVisibilityPolicies(hostClassLoader: ClassLoader) {
         try {
@@ -336,7 +337,9 @@ class MainHook : XposedModule() {
 
     private fun syncOverlayInternal(ctx: Context) {
         val cfg = readCfg()
-        val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        // 避免 `as WindowManager` 生成 Intrinsics.checkNotNull：宿主 SystemUI 的
+        // Intrinsics 被 R8 裁剪，缺少该方法。
+        val wm = ctx.getSystemService(WindowManager::class.java) ?: return
 
         if (!cfg.enabled) {
             overlayView?.let { view ->
@@ -358,7 +361,11 @@ class MainHook : XposedModule() {
         val cls = ringViewClass ?: return
         val created = try {
             val ctor = cls.getConstructor(Context::class.java)
-            ctor.newInstance(ctx) as View
+            // 用安全转换代替 `as View`，避免生成 Intrinsics.checkNotNull
+            (ctor.newInstance(ctx) as? View) ?: run {
+                log(Log.ERROR, TAG, "CameraRingView is not a View")
+                return
+            }
         } catch (t: Throwable) {
             log(Log.ERROR, TAG, "create CameraRingView failed", t)
             return
@@ -380,7 +387,7 @@ class MainHook : XposedModule() {
     /** 配置变化后按最新的环大小/偏移重排小窗口 */
     private fun updateOverlayLayout(ctx: Context, view: View, cfg: BatteryConfig.Cfg) {
         try {
-            val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val wm = ctx.getSystemService(WindowManager::class.java) ?: return
             wm.updateViewLayout(view, buildParams(ctx, cfg))
         } catch (t: Throwable) {
             log(Log.WARN, TAG, "update overlay layout failed", t)
@@ -401,9 +408,11 @@ class MainHook : XposedModule() {
         val center = cutoutCenter(ctx, screenWidth, density)
         val cx = center[0] + cfg.offsetXDp * density
         val cy = center[1] + cfg.offsetYDp * density
-        val sizePx = ((cfg.sizeDp + cfg.strokeWidthDp + OVERLAY_PADDING_DP) * density)
-            .toInt()
-            .coerceAtLeast(1)
+        // 使用 Java Math，避免宿主 SystemUI 裁剪后的 Kotlin 数值扩展缺失
+        val sizePx = Math.max(
+            ((cfg.sizeDp + cfg.strokeWidthDp + OVERLAY_PADDING_DP) * density).toInt(),
+            1,
+        )
 
         val type = statusBarSubPanelType
         return WindowManager.LayoutParams(

@@ -1,9 +1,6 @@
 package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt
 
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
-import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.RingVisibilityPolicy
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.hookConstructors
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.invokeBoolean
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.invokeFloat
@@ -21,13 +18,13 @@ import java.util.concurrent.CopyOnWriteArrayList
  *  - 控制中心：`ControlCenterHeaderExpandController.controlCenter`（ControlCenterImpl）
  *    的 `getExpanded()`；旧版本缺少该字段时回退到 `isControlCenterExpanding`
  *
- * 通过 Hook 构造函数捕获实例，主线程定时轮询，只在状态变化时回调。
+ * 事件源：对上述三个宿主类分别 Hook 展开/可见性状态变更方法（精确候选名 + 正则）。
+ * 三个必需事件源任一未命中时，由基类回退 200ms 轮询。
  */
-class HyperOSShadePolicy : RingVisibilityPolicy {
+internal class HyperOSShadePolicy :
+    EventDrivenRingVisibilityPolicy("HyperOS-Shade", pollIntervalMs = 200L) {
 
     companion object {
-        private const val TAG = "CycleBattery"
-
         private const val PANEL_VIEW_CONTROLLER =
             "com.android.systemui.shade.MiuiNotificationPanelViewController"
 
@@ -37,16 +34,23 @@ class HyperOSShadePolicy : RingVisibilityPolicy {
         private const val CC_HEADER_CONTROLLER =
             "com.android.systemui.controlcenter.shade.ControlCenterHeaderExpandController"
 
-        private const val POLL_INTERVAL_MS = 200L
-
         private const val MIN_VISIBLE_FRACTION = 0.01f
+
+        private val PANEL_EVENT_PATTERN = Regex(
+            "^(set|update|on|notify).*(Expand|Fraction|Height|Panel|State)",
+            RegexOption.IGNORE_CASE,
+        )
+
+        private val EXPAND_EVENT_PATTERN = Regex(
+            "^(set|update|on|notify).*(Visible|Expand|Fraction|State)",
+            RegexOption.IGNORE_CASE,
+        )
+
+        private val CC_EVENT_PATTERN = Regex(
+            "^(set|update|on|notify).*(Expand|Fraction|Visible|State)",
+            RegexOption.IGNORE_CASE,
+        )
     }
-
-    override val name: String = "HyperOS-Shade"
-
-    private var onChanged: (() -> Unit)? = null
-
-    private val handler: Handler by lazy { Handler(Looper.getMainLooper()) }
 
     /** 已捕获的通知面板控制器（弱引用，避免影响 SystemUI 回收） */
     private val panels = CopyOnWriteArrayList<WeakReference<Any>>()
@@ -57,60 +61,56 @@ class HyperOSShadePolicy : RingVisibilityPolicy {
     /** 已捕获的控制中心头部控制器（弱引用） */
     private val ccHeaders = CopyOnWriteArrayList<WeakReference<Any>>()
 
-    /** 上一次计算出的隐藏状态，用于只在变化时回调 */
-    private var lastHidden: Boolean = false
-
-    private var attached: Boolean = false
-
-    override fun attach(
-        xposed: XposedInterface,
-        hostClassLoader: ClassLoader,
-        onChanged: () -> Unit,
-    ) {
-        if (attached) return
-        attached = true
-        this.onChanged = onChanged
-
-        hookConstructors(xposed, hostClassLoader, PANEL_VIEW_CONTROLLER, TAG) { panel ->
+    override fun installCaptureHooks(xposed: XposedInterface, hostClassLoader: ClassLoader) {
+        hookConstructors(xposed, hostClassLoader, PANEL_VIEW_CONTROLLER, logTag) { panel ->
             panels.add(WeakReference(panel))
             log(Log.INFO, "captured: ${panel.javaClass.name}")
         }
-        hookConstructors(xposed, hostClassLoader, PANEL_EXPAND_CONTROLLER, TAG) { controller ->
+        hookConstructors(xposed, hostClassLoader, PANEL_EXPAND_CONTROLLER, logTag) { controller ->
             expandControllers.add(WeakReference(controller))
             log(Log.INFO, "captured: ${controller.javaClass.name}")
         }
-        hookConstructors(xposed, hostClassLoader, CC_HEADER_CONTROLLER, TAG) { header ->
+        hookConstructors(xposed, hostClassLoader, CC_HEADER_CONTROLLER, logTag) { header ->
             ccHeaders.add(WeakReference(header))
             log(Log.INFO, "captured: ${header.javaClass.name}")
         }
-
-        runCatching { handler.postDelayed(pollRunnable, POLL_INTERVAL_MS) }
-            .onFailure { log(Log.WARN, "start polling failed", it) }
     }
 
-    override fun shouldHide(): Boolean = readHiddenState()
+    override fun eventHookSpecs(): List<EventHookSpec> = listOf(
+        EventHookSpec(
+            className = PANEL_VIEW_CONTROLLER,
+            methodNames = setOf(
+                "setExpandedHeight",
+                "setExpandedFraction",
+                "onExpansionChanged",
+                "onTrackingStopped",
+            ),
+            methodPattern = PANEL_EVENT_PATTERN,
+        ),
+        EventHookSpec(
+            className = PANEL_EXPAND_CONTROLLER,
+            methodNames = setOf(
+                "setVisible",
+                "updateVisible",
+                "setExpandedFraction",
+                "onExpansionChanged",
+                "onPanelExpandedChange",
+            ),
+            methodPattern = EXPAND_EVENT_PATTERN,
+        ),
+        EventHookSpec(
+            className = CC_HEADER_CONTROLLER,
+            methodNames = setOf(
+                "setExpanded",
+                "updateExpanded",
+                "setExpandedFraction",
+                "onExpansionChanged",
+            ),
+            methodPattern = CC_EVENT_PATTERN,
+        ),
+    )
 
-    /** 轮询面板展开状态，仅在变化时通知 MainHook */
-    private val pollRunnable = object : Runnable {
-        override fun run() {
-            try {
-                val hidden = readHiddenState()
-                if (hidden != lastHidden) {
-                    lastHidden = hidden
-                    log(Log.INFO, "shade expanded changed, hide ring = $hidden")
-                    onChanged?.invoke()
-                }
-            } catch (_: Throwable) {
-                // 轮询内部任何异常都不能影响 SystemUI
-            }
-            try {
-                handler.postDelayed(this, POLL_INTERVAL_MS)
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
-    private fun readHiddenState(): Boolean {
+    override fun readHidden(): Boolean {
         // 通知中心：面板展开控制器的规范化可见状态
         val expandIterator = expandControllers.iterator()
         while (expandIterator.hasNext()) {
@@ -160,6 +160,6 @@ class HyperOSShadePolicy : RingVisibilityPolicy {
         return readField(header, "isControlCenterExpanding") as? Boolean == true
     }
 
-    private fun log(priority: Int, message: String, t: Throwable? = null) =
-        PolicyReflect.log(TAG, priority, "$name: $message", t)
+    override val stateChangeMessage: String
+        get() = "shade expanded changed"
 }

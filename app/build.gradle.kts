@@ -3,6 +3,7 @@ import java.util.Properties
 import org.gradle.api.provider.ValueSource
 import org.gradle.api.provider.ValueSourceParameters
 import org.gradle.api.tasks.Input
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -134,6 +135,19 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+}
+
+tasks.withType<KotlinCompile>().configureEach {
+    compilerOptions {
+        // 模块代码运行在 SystemUI 进程内，宿主的 kotlin.jvm.internal.Intrinsics
+        // 经过 R8 裁剪，缺少 checkNotNullParameter/checkNotNullExpressionValue 等方法。
+        // 关闭这些编译期空断言，避免 debug 包（未做 R8 优化）加载时报 NoSuchMethodError。
+        freeCompilerArgs.addAll(
+            "-Xno-param-assertions",
+            "-Xno-call-assertions",
+            "-Xno-receiver-assertions",
+        )
     }
 }
 

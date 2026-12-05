@@ -50,7 +50,8 @@
    - 未充电部分不绘制背景轨道，进度弧以外区域 100% 透明
    - 电量与充电状态由 `ACTION_BATTERY_CHANGED` 广播驱动
 5. **机型可见性策略**：按品牌安装对应的 `RingVisibilityPolicy`，
-   通过 Hook 构造函数捕获宿主状态对象并轮询判断是否让位。
+   通过 Hook 宿主的状态变更方法事件驱动判断是否让位；
+   仅在无法安装事件 Hook 时以 200~250ms 轮询兜底。
 
 ## 性能设计
 
@@ -58,13 +59,17 @@
 
 ### 反射与 Hook
 
-- **反射成员缓存**：机型策略每 200~250ms 轮询一次宿主对象，原先每次都要
+- **事件驱动优先**：机型策略 Hook 宿主的状态变更方法（如面板展开、胶囊占位更新），
+  方法执行后立即重算，拖动开始即可隐藏，没有固定采样间隔带来的延迟。
+- **轮询仅兜底**：只有在事件源无法命中时才回退到 200~250ms 轮询，
+  已适配机型不再持续轮询宿主对象。
+- **反射成员缓存**：事件回调与兜底轮询都会读取宿主成员，原先每次都要
   `getDeclaredField` / `getMethod`。现在统一由 `PolicyReflect` 按「运行时类名 + 成员名」
   缓存 `Field` / `Method`，未找到的成员用哨兵值标记，避免在不存在的方法上反复查找。
 - **一次性解析**：`CameraRingView` 的 `applyConfig` / `setTopAppHidesStatusBar` /
   `setPolicyHidden` 反射方法在类加载时解析一次；窗口类型 `TYPE_STATUS_BAR_SUB_PANEL`
   也只反射读取一次并缓存。
-- **状态变化才通知**：轮询只在结果与上次不同时回调，避免每次轮询都触发
+- **状态变化才通知**：事件回调与兜底轮询都只在结果与上次不同时回调，避免重复触发
   跨线程重算和窗口刷新。
 - **配置只读一次**：一次配置同步只读取一次 `RemotePreferences`，
   复用于构造 LayoutParams、更新窗口布局和推送视图配置。
@@ -109,32 +114,34 @@ HyperOS 目前没有隐藏系统电池图标的设置项，会同时显示系统
 
 ## 机型适配
 
-`RingVisibilityPolicy` 是唯一的机型扩展点：
+`RingVisibilityPolicy` 是唯一的机型扩展点。推荐继承 `adapt.EventDrivenRingVisibilityPolicy`，
+它已经封装好事件驱动与轮询兜底：
 
 1. 在 `app/src/main/java/io/github/imroxy2222/lsp_coloros17cyclebattery/xposed/adapt/`
    下新建实现；
 2. 在 `RingVisibilityPolicies.forDevice()` 中按品牌/机型返回该实现；
-3. `shouldHide()` 返回 `true` 时电量环隐藏，`false` 时恢复显示；
-4. `attach()` 中安装所需的 Hook / 监听，失败时静默降级即可。
+3. 实现 `readHidden()` 读取当前是否应隐藏；
+4. 在 `eventHookSpecs()` 中声明需要 Hook 的宿主状态变更方法；
+5. 必需事件源全部命中时走事件驱动，任一未命中时自动回退到 200/250ms 轮询。
 
 ```kotlin
-class MyDeviceCapsulePolicy : RingVisibilityPolicy {
-    override val name = "MyDevice-Capsule"
+internal class MyDeviceCapsulePolicy :
+    EventDrivenRingVisibilityPolicy("MyDevice-Capsule", pollIntervalMs = 200L) {
 
-    override fun attach(
-        xposed: XposedInterface,
-        hostClassLoader: ClassLoader,
-        onChanged: () -> Unit,
-    ) {
-        // Hook 构造函数捕获宿主状态对象，变化时调用 onChanged()
-    }
+    override fun eventHookSpecs(): List<EventHookSpec> = listOf(
+        EventHookSpec("com.example.MyController", setOf("onCapsuleChanged")),
+    )
 
-    override fun shouldHide(): Boolean {
+    override fun readHidden(): Boolean {
         // 状态栏区域被胶囊占用时返回 true
         return false
     }
 }
 ```
+
+暂时不知道事件方法时，`eventHookSpecs()` 返回空列表即可自动走轮询；找到方法后补上即可
+升级为事件驱动。特殊场景也可以直接实现 `RingVisibilityPolicy` 接口，自行在 `attach()`
+中安装 Hook 或轮询。
 
 适配类位于 `xposed.adapt` 包，已加入 keep 规则，release 混淆不影响加载。
 

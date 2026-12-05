@@ -4,13 +4,17 @@ import android.util.Log
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 机型策略共用的反射 / Hook 工具。
  *
- * 策略以 200~250ms 的间隔轮询宿主对象，因此这里按「运行时类名 + 成员名」
- * 缓存 [Field] / [Method]，避免每次轮询都重新做一次成员查找（查找是反射里最贵的部分）。
+ * 机型策略优先以「事件驱动」方式工作：Hook 宿主的状态变更方法，方法执行后立即重算。
+ * 只有无法安装事件 Hook 的机型才回退到 200~250ms 轮询。
+ *
+ * 由于事件回调和兜底轮询都会频繁读取宿主成员，这里按「运行时类名 + 成员名」
+ * 缓存 [Field] / [Method]，避免每次读取都重新做一次成员查找（查找是反射里最贵的部分）。
  * 未找到的成员用哨兵值标记，避免反复在不存在的方法上查找。
  */
 internal object PolicyReflect {
@@ -66,6 +70,81 @@ internal object PolicyReflect {
             ?: return null
         return field.apply { isAccessible = true }
     }
+
+    /** 解析宿主类；类不存在（非该 ROM / 版本差异）时返回 null */
+    fun findClass(hostClassLoader: ClassLoader, className: String): Class<*>? =
+        runCatching { Class.forName(className, false, hostClassLoader) }.getOrNull()
+
+    /**
+     * Hook 目标类（及其父类）中名称匹配的事件方法，方法执行后调用 [onAfter]。
+     * 名称匹配支持精确集合与正则两种方式，二者为「或」关系。
+     *
+     * 遍历父类是为了让厂商子类（如 HyperOS 的 MiuiNotificationPanelViewController）
+     * 也能命中 AOSP 父类里声明的展开 / 可见性方法。
+     *
+     * @return 成功 Hook 的方法数量；类不存在或没有匹配方法时返回 0。
+     */
+    fun hookMethods(
+        xposed: XposedInterface,
+        cls: Class<*>,
+        names: Set<String> = emptySet(),
+        pattern: Regex? = null,
+        tag: String,
+        onAfter: () -> Unit,
+    ): Int {
+        if (names.isEmpty() && pattern == null) return 0
+
+        val methods = LinkedHashSet<Method>()
+        var current: Class<*>? = cls
+        while (current != null && isHostClass(current)) {
+            current.declaredMethods.filterTo(methods) { method ->
+                !Modifier.isAbstract(method.modifiers) &&
+                    !Modifier.isNative(method.modifiers) &&
+                    (method.name in names || pattern?.containsMatchIn(method.name) == true)
+            }
+            current = current.superclass
+        }
+
+        var hooked = 0
+        for (method in methods) {
+            if (hookMethod(xposed, method, tag, onAfter)) hooked++
+        }
+        log(tag, Log.INFO, "hooked $hooked event method(s) on ${cls.name}")
+        return hooked
+    }
+
+    /**
+     * 只遍历宿主自身的类层级，避免向上走到 `android.view.View` 等框架类后
+     * 误 Hook `View#setVisibility` 这类全局高频方法。
+     */
+    private fun isHostClass(cls: Class<*>): Boolean {
+        val name = cls.name
+        return name.startsWith("com.android.systemui") ||
+            name.startsWith("com.oplus") ||
+            name.startsWith("com.miui")
+    }
+
+    private fun hookMethod(
+        xposed: XposedInterface,
+        method: Method,
+        tag: String,
+        onAfter: () -> Unit,
+    ): Boolean = runCatching {
+        xposed.hook(method)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .intercept(object : XposedInterface.Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    val result = chain.proceed()
+                    try {
+                        onAfter()
+                    } catch (_: Throwable) {
+                    }
+                    return result
+                }
+            })
+    }
+        .onFailure { log(tag, Log.WARN, "hook method failed: ${method.toGenericString()}", it) }
+        .isSuccess
 
     /**
      * Hook 目标类的全部构造函数，把每个新实例交给 [onInstance]。

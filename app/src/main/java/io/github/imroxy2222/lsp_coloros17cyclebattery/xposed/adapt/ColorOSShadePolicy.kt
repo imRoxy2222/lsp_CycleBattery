@@ -1,9 +1,6 @@
 package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt
 
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
-import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.RingVisibilityPolicy
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.hookConstructors
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.invokeBoolean
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.invokeFloat
@@ -21,30 +18,30 @@ import java.util.concurrent.CopyOnWriteArrayList
  *    即 ColorOS 分离式 QS 插件当前是否可见
  * 旧版本缺少上述方法时回退为通知面板 `getExpandedFraction() > 0`。
  *
- * 通过 Hook 构造函数捕获上述实例，主线程定时轮询，只在状态变化时回调。
+ * 事件源：
+ *  - 通知中心：`NotificationPanelViewController#setExpandedHeight` / `setExpandedFraction`
+ *  - 控制中心：`OplusQSRootViewComponent#updatePanelExpanded`（内部会切换 QS View 可见性）
+ *  - 补充：`OplusSeparateQSManager#expandQSPanel` / `collapseQSPanel`
+ *
+ * 以上事件源都命中时走纯事件驱动；任一必需事件源未命中时由基类回退 200ms 轮询。
  */
-class ColorOSShadePolicy : RingVisibilityPolicy {
+internal class ColorOSShadePolicy :
+    EventDrivenRingVisibilityPolicy("ColorOS-Shade", pollIntervalMs = 200L) {
 
     companion object {
-        private const val TAG = "CycleBattery"
-
         private const val PANEL_VIEW_CONTROLLER =
             "com.android.systemui.shade.NotificationPanelViewController"
+
+        /** ColorOS 分离式控制中心的根 View 组件，其 updatePanelExpanded 控制 QS 可见性 */
+        private const val QS_ROOT_VIEW_COMPONENT =
+            "com.oplus.systemui.plugins.qs.OplusQSRootViewComponent"
 
         /** ColorOS 分离式控制中心（右侧下滑）管理器 */
         private const val SEPARATE_QS_MANAGER =
             "com.oplus.systemui.separate.OplusSeparateQSManager"
 
-        private const val POLL_INTERVAL_MS = 200L
-
         private const val MIN_VISIBLE_FRACTION = 0.01f
     }
-
-    override val name: String = "ColorOS-Shade"
-
-    private var onChanged: (() -> Unit)? = null
-
-    private val handler: Handler by lazy { Handler(Looper.getMainLooper()) }
 
     /** 已捕获的面板控制器（弱引用，避免影响 SystemUI 回收） */
     private val panels = CopyOnWriteArrayList<WeakReference<Any>>()
@@ -52,56 +49,35 @@ class ColorOSShadePolicy : RingVisibilityPolicy {
     /** 已捕获的分离式控制中心管理器（弱引用） */
     private val separateQsManagers = CopyOnWriteArrayList<WeakReference<Any>>()
 
-    /** 上一次计算出的隐藏状态，用于只在变化时回调 */
-    private var lastHidden: Boolean = false
-
-    private var attached: Boolean = false
-
-    override fun attach(
-        xposed: XposedInterface,
-        hostClassLoader: ClassLoader,
-        onChanged: () -> Unit,
-    ) {
-        if (attached) return
-        attached = true
-        this.onChanged = onChanged
-
-        hookConstructors(xposed, hostClassLoader, PANEL_VIEW_CONTROLLER, TAG) { panel ->
+    override fun installCaptureHooks(xposed: XposedInterface, hostClassLoader: ClassLoader) {
+        hookConstructors(xposed, hostClassLoader, PANEL_VIEW_CONTROLLER, logTag) { panel ->
             panels.add(WeakReference(panel))
             log(Log.INFO, "captured: ${panel.javaClass.name}")
         }
-        hookConstructors(xposed, hostClassLoader, SEPARATE_QS_MANAGER, TAG) { manager ->
+        hookConstructors(xposed, hostClassLoader, SEPARATE_QS_MANAGER, logTag) { manager ->
             separateQsManagers.add(WeakReference(manager))
             log(Log.INFO, "captured: ${manager.javaClass.name}")
         }
-
-        runCatching { handler.postDelayed(pollRunnable, POLL_INTERVAL_MS) }
-            .onFailure { log(Log.WARN, "start polling failed", it) }
     }
 
-    override fun shouldHide(): Boolean = readHiddenState()
+    override fun eventHookSpecs(): List<EventHookSpec> = listOf(
+        EventHookSpec(
+            className = PANEL_VIEW_CONTROLLER,
+            methodNames = setOf("setExpandedHeight", "setExpandedFraction"),
+        ),
+        EventHookSpec(
+            className = QS_ROOT_VIEW_COMPONENT,
+            methodNames = setOf("updatePanelExpanded", "setExpandedFraction"),
+        ),
+        // 补充触发点：即使 QS Root 组件未命中，管理器侧仍可感知展开/收起
+        EventHookSpec(
+            className = SEPARATE_QS_MANAGER,
+            methodNames = setOf("expandQSPanel", "collapseQSPanel"),
+            required = false,
+        ),
+    )
 
-    /** 轮询面板展开状态，仅在变化时通知 MainHook */
-    private val pollRunnable = object : Runnable {
-        override fun run() {
-            try {
-                val hidden = readHiddenState()
-                if (hidden != lastHidden) {
-                    lastHidden = hidden
-                    log(Log.INFO, "shade expanded changed, hide ring = $hidden")
-                    onChanged?.invoke()
-                }
-            } catch (_: Throwable) {
-                // 轮询内部任何异常都不能影响 SystemUI
-            }
-            try {
-                handler.postDelayed(this, POLL_INTERVAL_MS)
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
-    private fun readHiddenState(): Boolean {
+    override fun readHidden(): Boolean {
         val panelIterator = panels.iterator()
         while (panelIterator.hasNext()) {
             val panel = panelIterator.next().get()
@@ -139,6 +115,6 @@ class ColorOSShadePolicy : RingVisibilityPolicy {
         return fraction > MIN_VISIBLE_FRACTION
     }
 
-    private fun log(priority: Int, message: String, t: Throwable? = null) =
-        PolicyReflect.log(TAG, priority, "$name: $message", t)
+    override val stateChangeMessage: String
+        get() = "shade expanded changed"
 }

@@ -20,10 +20,12 @@ object RingVisibilityPolicies {
     private val HYPEROS_BRANDS = setOf("xiaomi", "redmi", "poco")
 
     fun forDevice(): List<RingVisibilityPolicy> {
-        val brand = Build.BRAND.orEmpty().lowercase()
-        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
-        val isColorOS = brand in COLOROS_BRANDS || manufacturer in COLOROS_BRANDS
-        val isHyperOS = brand in HYPEROS_BRANDS || manufacturer in HYPEROS_BRANDS
+        // 直接做忽略大小写比较，避免调用 lowercase() 时生成
+        // Intrinsics.checkNotNullExpressionValue（宿主 Kotlin 运行时缺少该方法）。
+        val isColorOS = matchesBrand(Build.BRAND, COLOROS_BRANDS) ||
+            matchesBrand(Build.MANUFACTURER, COLOROS_BRANDS)
+        val isHyperOS = matchesBrand(Build.BRAND, HYPEROS_BRANDS) ||
+            matchesBrand(Build.MANUFACTURER, HYPEROS_BRANDS)
 
         return when {
             isColorOS -> listOf(
@@ -41,4 +43,7 @@ object RingVisibilityPolicies {
             else -> emptyList()
         }
     }
+
+    private fun matchesBrand(value: String?, brands: Set<String>): Boolean =
+        value != null && brands.any { it.equals(value, ignoreCase = true) }
 }

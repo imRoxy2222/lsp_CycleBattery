@@ -1,9 +1,6 @@
 package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt
 
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
-import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.RingVisibilityPolicy
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.hookConstructors
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.readField
 import io.github.libxposed.api.XposedInterface
@@ -23,77 +20,35 @@ import java.util.concurrent.CopyOnWriteArrayList
  * 胶囊消失时清零（linkage_animation_clear_placeholder）。宽度 > 0 即表示
  * 流体云正占据额头/状态栏区域，此时电量环让位隐藏。
  *
- * 通过 Hook 构造函数捕获控制器实例，主线程定时轮询，只在状态变化时回调。
+ * 事件源：插件更新占位宽度后会调用 `CapsulePluginContainerController#notifyRect`，
+ * 因此 Hook 该方法即可在状态变化后立即重算；类/方法未命中时由基类回退 250ms 轮询。
  * 任何一步失败都静默降级为“不隐藏”，兼容没有这些类的 ColorOS 版本。
  */
-class ColorOSFluidCloudPolicy : RingVisibilityPolicy {
+internal class ColorOSFluidCloudPolicy :
+    EventDrivenRingVisibilityPolicy("ColorOS-FluidCloud", pollIntervalMs = 250L) {
 
     companion object {
-        private const val TAG = "CycleBattery"
-
         private const val CAPSULE_CONTAINER_CONTROLLER =
             "com.oplus.systemui.statusbar.seeding.CapsulePluginContainerController"
 
         private const val CAPSULE_WIDTH_MAP = "capsuleWithMap"
-
-        private const val POLL_INTERVAL_MS = 250L
     }
-
-    override val name: String = "ColorOS-FluidCloud"
-
-    private var onChanged: (() -> Unit)? = null
-
-    private val handler: Handler by lazy { Handler(Looper.getMainLooper()) }
 
     /** 已捕获的胶囊控制器（弱引用，避免影响 SystemUI 回收） */
     private val controllers = CopyOnWriteArrayList<WeakReference<Any>>()
 
-    /** 上一次计算出的隐藏状态，用于只在变化时回调 */
-    private var lastHidden: Boolean = false
-
-    private var attached: Boolean = false
-
-    override fun attach(
-        xposed: XposedInterface,
-        hostClassLoader: ClassLoader,
-        onChanged: () -> Unit,
-    ) {
-        if (attached) return
-        attached = true
-        this.onChanged = onChanged
-
-        hookConstructors(xposed, hostClassLoader, CAPSULE_CONTAINER_CONTROLLER, TAG) { controller ->
+    override fun installCaptureHooks(xposed: XposedInterface, hostClassLoader: ClassLoader) {
+        hookConstructors(xposed, hostClassLoader, CAPSULE_CONTAINER_CONTROLLER, logTag) { controller ->
             controllers.add(WeakReference(controller))
             log(Log.INFO, "captured capsule controller: ${controller.javaClass.name}")
         }
-
-        runCatching { handler.postDelayed(pollRunnable, POLL_INTERVAL_MS) }
-            .onFailure { log(Log.WARN, "start polling failed", it) }
     }
 
-    override fun shouldHide(): Boolean = readHiddenState()
+    override fun eventHookSpecs(): List<EventHookSpec> = listOf(
+        EventHookSpec(CAPSULE_CONTAINER_CONTROLLER, setOf("notifyRect")),
+    )
 
-    /** 轮询读取胶囊占位宽度，仅在变化时通知 MainHook */
-    private val pollRunnable = object : Runnable {
-        override fun run() {
-            try {
-                val hidden = readHiddenState()
-                if (hidden != lastHidden) {
-                    lastHidden = hidden
-                    log(Log.INFO, "fluid cloud placeholder changed, hide ring = $hidden")
-                    onChanged?.invoke()
-                }
-            } catch (_: Throwable) {
-                // 轮询内部任何异常都不能影响 SystemUI
-            }
-            try {
-                handler.postDelayed(this, POLL_INTERVAL_MS)
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
-    private fun readHiddenState(): Boolean {
+    override fun readHidden(): Boolean {
         val iterator = controllers.iterator()
         while (iterator.hasNext()) {
             val controller = iterator.next().get()
@@ -107,6 +62,6 @@ class ColorOSFluidCloudPolicy : RingVisibilityPolicy {
         return false
     }
 
-    private fun log(priority: Int, message: String, t: Throwable? = null) =
-        PolicyReflect.log(TAG, priority, "$name: $message", t)
+    override val stateChangeMessage: String
+        get() = "fluid cloud placeholder changed"
 }

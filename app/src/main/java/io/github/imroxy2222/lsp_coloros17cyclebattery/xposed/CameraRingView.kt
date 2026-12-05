@@ -9,8 +9,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.BatteryManager
+import android.util.Log
 import android.view.View
-import kotlin.math.roundToInt
 
 /**
  * 摄像头环形电量 View（Kotlin 实现）。
@@ -172,7 +172,8 @@ class CameraRingView(context: Context) : View(context) {
         try {
             val raw = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
             val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
-            level = if (raw >= 0 && scale > 0) (raw * 100f / scale).roundToInt() else raw
+            // 使用 Java Math，避免宿主 SystemUI 裁剪后的 Kotlin 数值扩展缺失
+            level = if (raw >= 0 && scale > 0) Math.round(raw * 100f / scale) else raw
             charging = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
             postInvalidate()
         } catch (_: Throwable) {
@@ -182,8 +183,9 @@ class CameraRingView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         try {
             drawRing(canvas)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
             // SystemUI 进程内禁止抛出异常
+            Log.e("CycleBattery", "ring draw failed", t)
         }
     }
 
@@ -197,8 +199,8 @@ class CameraRingView(context: Context) : View(context) {
         // 窗口由 MainHook 定位并缩放到切孔中心，直接使用窗口中心绘制
         val cx = width / 2f
         val cy = height / 2f
-        val stroke = (strokeWidthDp * density).coerceAtLeast(1f)
-        val radius = (sizeDp * density / 2f - stroke / 2f).coerceAtLeast(1f)
+        val stroke = Math.max(strokeWidthDp * density, 1f)
+        val radius = Math.max(sizeDp * density / 2f - stroke / 2f, 1f)
 
         val color = when {
             charging -> colorCharging
@@ -213,6 +215,7 @@ class CameraRingView(context: Context) : View(context) {
         // 进度环：从顶部顺时针，level * 3.6 度
         levelPaint.strokeWidth = stroke
         levelPaint.color = color
-        canvas.drawArc(ringRect, -90f, level.coerceIn(0, 100) * 3.6f, false, levelPaint)
+        val sweep = Math.max(0, Math.min(100, level)) * 3.6f
+        canvas.drawArc(ringRect, -90f, sweep, false, levelPaint)
     }
 }
