@@ -1,6 +1,6 @@
-# 因为懒得管理密钥与密码, 已经将它们一起上传github
-
-# 因此本仓库禁止pr, 认准action发布的release
+> 签名密钥与密码已随仓库提交，仅用于本项目的 GitHub Actions 构建。
+>
+> 欢迎提交 PR，合并前需要维护者审核。Release 仅由维护者推送 `N-C` tag 触发 GitHub Actions 构建发布；PR 合并不会自动发版，请认准 Action 发布的 Release，不接受手动上传的安装包。
 
 # 环形电量
 
