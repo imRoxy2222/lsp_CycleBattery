@@ -24,8 +24,11 @@
 ## 环境要求
 
 - Android 15+（minSdk 35）
+- 测试范围：仅在 ColorOS 17 上实测
 - LSPosed 框架（libxposed API 102）
 - 作用域：系统界面（`com.android.systemui`，已静态锁定，无需手动勾选）
+
+> **谨慎安装**：HyperOS 有用户反馈启用模块后会导致屏幕触控不可用，请勿在 HyperOS 设备上安装。
 
 ## 安装
 

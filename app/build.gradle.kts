@@ -46,7 +46,9 @@ val commitCount: Int = providers.of(CommitCountValueSource::class.java) {
 android {
     namespace = "io.github.imroxy2222.lsp_coloros17cyclebattery"
     compileSdk {
-        version = release(37)
+        version = release(37) {
+            minorApiLevel = 2
+        }
     }
 
     defaultConfig {
