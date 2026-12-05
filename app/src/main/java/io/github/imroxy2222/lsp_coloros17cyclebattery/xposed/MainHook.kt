@@ -18,6 +18,7 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
+import java.lang.reflect.Method
 
 /**
  * 模块入口（libxposed API 102，META-INF/xposed/java_init.list 注册）。
@@ -64,8 +65,25 @@ class MainHook : XposedModule() {
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
-    /** 模块 dex 中的 CameraRingView 类 */
+    /** 模块 dex 中的 CameraRingView 类及其反射方法（加载时解析一次） */
     private var ringViewClass: Class<*>? = null
+    private var ringApplyConfig: Method? = null
+    private var ringSetTopAppHides: Method? = null
+    private var ringSetPolicyHidden: Method? = null
+
+    /** 系统内部窗口类型（反射读取一次，失败回退到应用悬浮窗类型） */
+    private val statusBarSubPanelType: Int by lazy {
+        runCatching {
+            WindowManager.LayoutParams::class.java
+                .getField("TYPE_STATUS_BAR_SUB_PANEL")
+                .getInt(null)
+        }.getOrDefault(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+    }
+
+    /** 配置变化监听器（需强引用：RemotePreferences 内部用 WeakHashMap 保存监听器） */
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        appContext?.let(::syncOverlay)
+    }
 
     /** SystemUI Application 上下文（Application onCreate 后可用） */
     private var appContext: Context? = null
@@ -103,12 +121,14 @@ class MainHook : XposedModule() {
                 moduleInfo.nativeLibraryDir,
                 param.defaultClassLoader,
             )
-            ringViewClass = try {
+            val cls = try {
                 moduleCl.loadClass(RING_VIEW_CLASS)
             } catch (t: Throwable) {
                 log(Log.ERROR, TAG, "cannot load CameraRingView from module apk", t)
                 return
             }
+            ringViewClass = cls
+            cacheRingMethods(cls)
 
             registerPrefsListener()
             hostClassLoader = param.defaultClassLoader
@@ -118,6 +138,29 @@ class MainHook : XposedModule() {
         } catch (t: Throwable) {
             log(Log.ERROR, TAG, "hookSystemUI failed", t)
         }
+    }
+
+    /** 解析 CameraRingView 的反射方法，避免每次推送配置/状态时重复查找 */
+    private fun cacheRingMethods(cls: Class<*>) {
+        ringSetTopAppHides = runCatching {
+            cls.getMethod("setTopAppHidesStatusBar", Boolean::class.javaPrimitiveType)
+        }.getOrNull()
+        ringSetPolicyHidden = runCatching {
+            cls.getMethod("setPolicyHidden", Boolean::class.javaPrimitiveType)
+        }.getOrNull()
+        ringApplyConfig = runCatching {
+            cls.getMethod(
+                "applyConfig",
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Float::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            )
+        }.getOrNull()
     }
 
     // ------------------------------------------------------------------
@@ -203,35 +246,16 @@ class MainHook : XposedModule() {
         }
     }
 
-    /** 把全屏状态推送到当前悬浮窗（切回主线程，反射调用避免 Kotlin 断言问题） */
+    /** 把全屏状态推送到当前悬浮窗（切回主线程） */
     private fun pushFullscreenState(hides: Boolean) {
-        mainHandler.post {
-            try {
-                overlayView?.let { view ->
-                    val m = view.javaClass.getMethod(
-                        "setTopAppHidesStatusBar",
-                        Boolean::class.javaPrimitiveType,
-                    )
-                    m.invoke(view, hides)
-                }
-            } catch (t: Throwable) {
-                log(Log.WARN, TAG, "push fullscreen state failed", t)
-            }
-        }
+        mainHandler.post { overlayView?.let { applyFullscreenState(it, hides) } }
     }
 
     /** 悬浮窗（重新）创建时回放最近一次全屏状态 */
-    private fun applyFullscreenState(view: View) {
-        try {
-            val m = view.javaClass.getMethod(
-                "setTopAppHidesStatusBar",
-                Boolean::class.javaPrimitiveType,
-            )
-            m.invoke(view, lastTopAppHidesStatusBar)
-        } catch (t: Throwable) {
-            log(Log.WARN, TAG, "apply fullscreen state failed", t)
-        }
-    }
+    private fun applyFullscreenState(
+        view: View,
+        hides: Boolean = lastTopAppHidesStatusBar,
+    ) = invokeRingMethod(ringSetTopAppHides, view, "apply fullscreen state failed", hides)
 
     // ------------------------------------------------------------------
     // 机型可见性策略（RingVisibilityPolicy）
@@ -248,13 +272,10 @@ class MainHook : XposedModule() {
                 log(Log.INFO, TAG, "no ring visibility policy for this device")
                 return
             }
-            for (policy in policies) {
-                try {
-                    policy.attach(this, hostClassLoader) { refreshPolicyHiddenState() }
-                    log(Log.INFO, TAG, "attached ring visibility policy: ${policy.name}")
-                } catch (t: Throwable) {
-                    log(Log.WARN, TAG, "attach policy ${policy.name} failed", t)
-                }
+            policies.forEach { policy ->
+                runCatching { policy.attach(this, hostClassLoader) { refreshPolicyHiddenState() } }
+                    .onSuccess { log(Log.INFO, TAG, "attached ring visibility policy: ${policy.name}") }
+                    .onFailure { log(Log.WARN, TAG, "attach policy ${policy.name} failed", it) }
             }
             visibilityPolicies = policies
         } catch (t: Throwable) {
@@ -272,40 +293,24 @@ class MainHook : XposedModule() {
     }
 
     private fun pushPolicyHiddenState() {
-        try {
-            var hide = false
-            for (policy in visibilityPolicies) {
-                try {
-                    if (policy.shouldHide()) {
-                        hide = true
-                        break
-                    }
-                } catch (_: Throwable) {
-                }
-            }
-            policyHidden = hide
-            overlayView?.let { view ->
-                val m = view.javaClass.getMethod(
-                    "setPolicyHidden",
-                    Boolean::class.javaPrimitiveType,
-                )
-                m.invoke(view, hide)
-            }
-        } catch (t: Throwable) {
-            log(Log.WARN, TAG, "push policy hidden state failed", t)
-        }
+        val hide = visibilityPolicies.any { runCatching { it.shouldHide() }.getOrDefault(false) }
+        policyHidden = hide
+        overlayView?.let { applyPolicyHiddenState(it, hide) }
     }
 
     /** 悬浮窗（重新）创建时回放当前策略状态 */
-    private fun applyPolicyHiddenState(view: View) {
+    private fun applyPolicyHiddenState(
+        view: View,
+        hidden: Boolean = policyHidden,
+    ) = invokeRingMethod(ringSetPolicyHidden, view, "apply policy hidden state failed", hidden)
+
+    /** 反射调用 CameraRingView 的公开方法，异常内部消化 */
+    private fun invokeRingMethod(method: Method?, view: View, errorMessage: String, vararg args: Any?) {
+        if (method == null) return
         try {
-            val m = view.javaClass.getMethod(
-                "setPolicyHidden",
-                Boolean::class.javaPrimitiveType,
-            )
-            m.invoke(view, policyHidden)
+            method.invoke(view, *args)
         } catch (t: Throwable) {
-            log(Log.WARN, TAG, "apply policy hidden state failed", t)
+            log(Log.WARN, TAG, errorMessage, t)
         }
     }
 
@@ -315,13 +320,7 @@ class MainHook : XposedModule() {
 
     private fun registerPrefsListener() {
         try {
-            prefs.registerOnSharedPreferenceChangeListener { _, _ ->
-                try {
-                    val ctx = appContext
-                    if (ctx != null) syncOverlay(ctx)
-                } catch (_: Throwable) {
-                }
-            }
+            prefs.registerOnSharedPreferenceChangeListener(prefsListener)
         } catch (t: Throwable) {
             log(Log.WARN, TAG, "register prefs listener failed", t)
         }
@@ -330,11 +329,8 @@ class MainHook : XposedModule() {
     /** 按当前配置同步悬浮窗：开启则创建/更新，关闭则移除 */
     private fun syncOverlay(context: Context) {
         mainHandler.post {
-            try {
-                syncOverlayInternal(context.applicationContext)
-            } catch (t: Throwable) {
-                log(Log.WARN, TAG, "sync overlay internal failed", t)
-            }
+            runCatching { syncOverlayInternal(context.applicationContext) }
+                .onFailure { log(Log.WARN, TAG, "sync overlay internal failed", it) }
         }
     }
 
@@ -353,10 +349,9 @@ class MainHook : XposedModule() {
             return
         }
 
-        val view = overlayView
-        if (view != null) {
-            applyViewConfig(view)
-            updateOverlayLayout(ctx, view)
+        overlayView?.let { view ->
+            applyViewConfig(view, cfg)
+            updateOverlayLayout(ctx, view, cfg)
             return
         }
 
@@ -377,16 +372,16 @@ class MainHook : XposedModule() {
             log(Log.ERROR, TAG, "addView failed", t)
             return
         }
-        applyViewConfig(created)
+        applyViewConfig(created, cfg)
         applyFullscreenState(created)
         applyPolicyHiddenState(created)
     }
 
     /** 配置变化后按最新的环大小/偏移重排小窗口 */
-    private fun updateOverlayLayout(ctx: Context, view: View) {
+    private fun updateOverlayLayout(ctx: Context, view: View, cfg: BatteryConfig.Cfg) {
         try {
             val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            wm.updateViewLayout(view, buildParams(ctx, readCfg()))
+            wm.updateViewLayout(view, buildParams(ctx, cfg))
         } catch (t: Throwable) {
             log(Log.WARN, TAG, "update overlay layout failed", t)
         }
@@ -410,12 +405,7 @@ class MainHook : XposedModule() {
             .toInt()
             .coerceAtLeast(1)
 
-        val type = try {
-            val f = WindowManager.LayoutParams::class.java.getField("TYPE_STATUS_BAR_SUB_PANEL")
-            f.getInt(null)
-        } catch (_: Throwable) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        }
+        val type = statusBarSubPanelType
         return WindowManager.LayoutParams(
             sizePx,
             sizePx,
@@ -444,70 +434,41 @@ class MainHook : XposedModule() {
         ctx: Context,
         screenWidth: Int,
         density: Float,
-    ): FloatArray {
-        try {
-            val cutout = ctx.display?.cutout
-            val rect = cutoutRect(cutout)
-            if (rect != null && rect.width() > 0 && rect.height() > 0) {
-                return floatArrayOf(rect.exactCenterX(), rect.exactCenterY())
-            }
-        } catch (_: Throwable) {
-        }
-        return floatArrayOf(screenWidth / 2f, 24f * density)
-    }
+    ): FloatArray =
+        runCatching { cutoutRect(ctx.display.cutout) }.getOrNull()
+            ?.let { floatArrayOf(it.exactCenterX(), it.exactCenterY()) }
+            ?: floatArrayOf(screenWidth / 2f, 24f * density)
 
-    /** 取四边中第一个非空的切孔矩形 */
-    private fun cutoutRect(cutout: DisplayCutout?): Rect? {
-        if (cutout == null) return null
-        var rect = cutout.boundingRectTop
-        if (rect != null && rect.width() > 0 && rect.height() > 0) return rect
-        rect = cutout.boundingRectLeft
-        if (rect != null && rect.width() > 0 && rect.height() > 0) return rect
-        rect = cutout.boundingRectRight
-        if (rect != null && rect.width() > 0 && rect.height() > 0) return rect
-        rect = cutout.boundingRectBottom
-        if (rect != null && rect.width() > 0 && rect.height() > 0) return rect
-        return null
-    }
+    /** 取四边中第一个有效的切孔矩形 */
+    private fun cutoutRect(cutout: DisplayCutout?): Rect? =
+        listOfNotNull(
+            cutout?.boundingRectTop,
+            cutout?.boundingRectLeft,
+            cutout?.boundingRectRight,
+            cutout?.boundingRectBottom,
+        ).firstOrNull { it.width() > 0 && it.height() > 0 }
 
     /** 通过反射把配置推送到 CameraRingView */
-    private fun applyViewConfig(view: View) {
-        try {
-            val cfg = readCfg()
-            val m = view.javaClass.getMethod(
-                "applyConfig",
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType,
-            )
-            m.invoke(
-                view,
-                cfg.sizeDp,
-                cfg.offsetXDp,
-                cfg.offsetYDp,
-                cfg.strokeWidthDp,
-                cfg.colorNormal,
-                cfg.colorCharging,
-                cfg.colorLow,
-                cfg.lowLevelThreshold,
-            )
-        } catch (t: Throwable) {
-            log(Log.WARN, TAG, "apply view config failed", t)
-        }
+    private fun applyViewConfig(view: View, cfg: BatteryConfig.Cfg) {
+        invokeRingMethod(
+            ringApplyConfig,
+            view,
+            "apply view config failed",
+            cfg.sizeDp,
+            cfg.offsetXDp,
+            cfg.offsetYDp,
+            cfg.strokeWidthDp,
+            cfg.colorNormal,
+            cfg.colorCharging,
+            cfg.colorLow,
+            cfg.lowLevelThreshold,
+        )
     }
 
     // ------------------------------------------------------------------
     // 配置
     // ------------------------------------------------------------------
 
-    private fun readCfg(): BatteryConfig.Cfg = try {
-        BatteryConfig.read(prefs)
-    } catch (_: Throwable) {
-        BatteryConfig.defaults()
-    }
+    private fun readCfg(): BatteryConfig.Cfg =
+        runCatching { BatteryConfig.read(prefs) }.getOrNull() ?: BatteryConfig.defaults()
 }

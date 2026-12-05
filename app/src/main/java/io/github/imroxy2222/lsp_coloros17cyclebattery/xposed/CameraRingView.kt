@@ -10,6 +10,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.os.BatteryManager
 import android.view.View
+import kotlin.math.roundToInt
 
 /**
  * 摄像头环形电量 View（Kotlin 实现）。
@@ -78,7 +79,7 @@ class CameraRingView(context: Context) : View(context) {
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            intent?.let { readBattery(it) }
+            intent?.let(::readBattery)
         }
     }
 
@@ -171,7 +172,7 @@ class CameraRingView(context: Context) : View(context) {
         try {
             val raw = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
             val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
-            level = if (raw >= 0 && scale > 0) Math.round(raw * 100f / scale) else raw
+            level = if (raw >= 0 && scale > 0) (raw * 100f / scale).roundToInt() else raw
             charging = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
             postInvalidate()
         } catch (_: Throwable) {
@@ -187,35 +188,22 @@ class CameraRingView(context: Context) : View(context) {
     }
 
     private fun drawRing(canvas: Canvas) {
-        // 顶部应用隐藏了状态栏（沉浸式全屏内容）时不显示电量环
-        if (topAppHidesStatusBar) {
-            return
-        }
-        // 机型策略要求隐藏（如流体云胶囊正在显示）时不显示电量环
-        if (policyHidden) {
-            return
-        }
-        // 横屏时不显示电量环
-        if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-            return
-        }
-        // -1 表示电量未知：不绘制
-        if (level < 0) return
-        if (width == 0 || height == 0) return
+        // 全屏沉浸式、机型策略（如流体云）要求隐藏、横屏或电量未知时不绘制
+        if (topAppHidesStatusBar || policyHidden) return
+        if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) return
+        if (level < 0 || width == 0 || height == 0) return
 
         val density = resources.displayMetrics.density
         // 窗口由 MainHook 定位并缩放到切孔中心，直接使用窗口中心绘制
         val cx = width / 2f
         val cy = height / 2f
-        val stroke = Math.max(strokeWidthDp * density, 1f)
-        val radius = Math.max(sizeDp * density / 2f - stroke / 2f, 1f)
+        val stroke = (strokeWidthDp * density).coerceAtLeast(1f)
+        val radius = (sizeDp * density / 2f - stroke / 2f).coerceAtLeast(1f)
 
-        val color = if (charging) {
-            colorCharging
-        } else if (level <= lowLevelThreshold) {
-            colorLow
-        } else {
-            colorNormal
+        val color = when {
+            charging -> colorCharging
+            level <= lowLevelThreshold -> colorLow
+            else -> colorNormal
         }
 
         ringRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
@@ -223,9 +211,8 @@ class CameraRingView(context: Context) : View(context) {
         // 未充电部分不绘制任何轨道：进度弧以外区域 100% 透明
 
         // 进度环：从顶部顺时针，level * 3.6 度
-        val clamped = Math.max(0, Math.min(level, 100))
         levelPaint.strokeWidth = stroke
         levelPaint.color = color
-        canvas.drawArc(ringRect, -90f, clamped * 3.6f, false, levelPaint)
+        canvas.drawArc(ringRect, -90f, level.coerceIn(0, 100) * 3.6f, false, levelPaint)
     }
 }

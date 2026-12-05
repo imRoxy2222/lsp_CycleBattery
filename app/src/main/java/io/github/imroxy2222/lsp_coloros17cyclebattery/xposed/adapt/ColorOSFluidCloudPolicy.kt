@@ -4,6 +4,8 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.RingVisibilityPolicy
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.hookConstructors
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.readField
 import io.github.libxposed.api.XposedInterface
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
@@ -60,13 +62,13 @@ class ColorOSFluidCloudPolicy : RingVisibilityPolicy {
         attached = true
         this.onChanged = onChanged
 
-        hookConstructors(xposed, hostClassLoader)
-
-        try {
-            handler.postDelayed(pollRunnable, POLL_INTERVAL_MS)
-        } catch (t: Throwable) {
-            log(Log.WARN, "start polling failed", t)
+        hookConstructors(xposed, hostClassLoader, CAPSULE_CONTAINER_CONTROLLER, TAG) { controller ->
+            controllers.add(WeakReference(controller))
+            log(Log.INFO, "captured capsule controller: ${controller.javaClass.name}")
         }
+
+        runCatching { handler.postDelayed(pollRunnable, POLL_INTERVAL_MS) }
+            .onFailure { log(Log.WARN, "start polling failed", it) }
     }
 
     override fun shouldHide(): Boolean = readHiddenState()
@@ -83,11 +85,10 @@ class ColorOSFluidCloudPolicy : RingVisibilityPolicy {
                 }
             } catch (_: Throwable) {
                 // 轮询内部任何异常都不能影响 SystemUI
-            } finally {
-                try {
-                    handler.postDelayed(this, POLL_INTERVAL_MS)
-                } catch (_: Throwable) {
-                }
+            }
+            try {
+                handler.postDelayed(this, POLL_INTERVAL_MS)
+            } catch (_: Throwable) {
             }
         }
     }
@@ -100,74 +101,12 @@ class ColorOSFluidCloudPolicy : RingVisibilityPolicy {
                 iterator.remove()
                 continue
             }
-            val map = readField(controller, CAPSULE_WIDTH_MAP)
-            if (map !is Map<*, *>) continue
-            for (value in map.values) {
-                if (value is Int && value > 0) return true
-            }
+            val widths = readField(controller, CAPSULE_WIDTH_MAP) as? Map<*, *> ?: continue
+            if (widths.values.any { it is Int && it > 0 }) return true
         }
         return false
     }
 
-    /**
-     * Hook 控制器的所有构造函数以捕获实例。
-     * 类不存在（非 ColorOS / 版本差异）时仅记录日志并跳过。
-     */
-    private fun hookConstructors(
-        xposed: XposedInterface,
-        hostClassLoader: ClassLoader,
-    ) {
-        val cls = try {
-            Class.forName(CAPSULE_CONTAINER_CONTROLLER, false, hostClassLoader)
-        } catch (t: Throwable) {
-            log(Log.WARN, "class not found, skip: $CAPSULE_CONTAINER_CONTROLLER")
-            return
-        }
-
-        var hooked = 0
-        for (ctor in cls.declaredConstructors) {
-            try {
-                xposed.hook(ctor)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(object : XposedInterface.Hooker {
-                        override fun intercept(chain: XposedInterface.Chain): Any? {
-                            val result = chain.proceed()
-                            try {
-                                val self = chain.getThisObject()
-                                if (self != null) {
-                                    controllers.add(WeakReference(self))
-                                    log(Log.INFO, "captured capsule controller: ${self.javaClass.name}")
-                                }
-                            } catch (_: Throwable) {
-                            }
-                            return result
-                        }
-                    })
-                hooked++
-            } catch (t: Throwable) {
-                log(Log.WARN, "hook constructor failed: ${ctor.toGenericString()}", t)
-            }
-        }
-        log(Log.INFO, "hooked $hooked constructor(s) of $CAPSULE_CONTAINER_CONTROLLER")
-    }
-
-    private fun readField(target: Any, name: String): Any? = try {
-        val field = target.javaClass.getDeclaredField(name)
-        field.isAccessible = true
-        field.get(target)
-    } catch (_: Throwable) {
-        try {
-            target.javaClass.getField(name).get(target)
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    private fun log(priority: Int, message: String, t: Throwable? = null) {
-        try {
-            if (t == null) Log.println(priority, TAG, "$name: $message")
-            else Log.println(priority, TAG, "$name: $message: $t")
-        } catch (_: Throwable) {
-        }
-    }
+    private fun log(priority: Int, message: String, t: Throwable? = null) =
+        PolicyReflect.log(TAG, priority, "$name: $message", t)
 }

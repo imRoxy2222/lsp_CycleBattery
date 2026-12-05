@@ -4,6 +4,9 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.RingVisibilityPolicy
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.hookConstructors
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.invokeBoolean
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.readField
 import io.github.libxposed.api.XposedInterface
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
@@ -54,16 +57,19 @@ class HyperOSIslandPolicy : RingVisibilityPolicy {
         attached = true
         this.onChanged = onChanged
 
-        hookConstructors(xposed, hostClassLoader, REAL_ISLAND_MONITOR)
+        hookConstructors(xposed, hostClassLoader, REAL_ISLAND_MONITOR, TAG) { monitor ->
+            monitors.add(WeakReference(monitor))
+            log(Log.INFO, "captured: ${monitor.javaClass.name}")
+        }
         // ControlCenterIslandMonitor 继承 RealContainerIslandMonitor，
         // 上面的 hook 已能捕获它；此处保留显式注册以兼容结构变化。
-        hookConstructors(xposed, hostClassLoader, CC_ISLAND_MONITOR)
-
-        try {
-            handler.postDelayed(pollRunnable, POLL_INTERVAL_MS)
-        } catch (t: Throwable) {
-            log(Log.WARN, "start polling failed", t)
+        hookConstructors(xposed, hostClassLoader, CC_ISLAND_MONITOR, TAG) { monitor ->
+            monitors.add(WeakReference(monitor))
+            log(Log.INFO, "captured: ${monitor.javaClass.name}")
         }
+
+        runCatching { handler.postDelayed(pollRunnable, POLL_INTERVAL_MS) }
+            .onFailure { log(Log.WARN, "start polling failed", it) }
     }
 
     override fun shouldHide(): Boolean = readHiddenState()
@@ -80,11 +86,10 @@ class HyperOSIslandPolicy : RingVisibilityPolicy {
                 }
             } catch (_: Throwable) {
                 // 轮询内部任何异常都不能影响 SystemUI
-            } finally {
-                try {
-                    handler.postDelayed(this, POLL_INTERVAL_MS)
-                } catch (_: Throwable) {
-                }
+            }
+            try {
+                handler.postDelayed(this, POLL_INTERVAL_MS)
+            } catch (_: Throwable) {
             }
         }
     }
@@ -102,73 +107,10 @@ class HyperOSIslandPolicy : RingVisibilityPolicy {
         return false
     }
 
-    private fun readIslandShowing(monitor: Any): Boolean {
-        if (invokeBoolean(monitor, "getIslandShowing") == true) return true
-        return readField(monitor, "islandShowing") as? Boolean == true
-    }
+    private fun readIslandShowing(monitor: Any): Boolean =
+        invokeBoolean(monitor, "getIslandShowing") == true ||
+            readField(monitor, "islandShowing") as? Boolean == true
 
-    private fun invokeBoolean(target: Any, name: String): Boolean? = try {
-        target.javaClass.getMethod(name).invoke(target) as? Boolean
-    } catch (_: Throwable) {
-        null
-    }
-
-    private fun readField(target: Any, name: String): Any? = try {
-        val field = target.javaClass.getDeclaredField(name)
-        field.isAccessible = true
-        field.get(target)
-    } catch (_: Throwable) {
-        null
-    }
-
-    /**
-     * Hook 目标类的所有构造函数以捕获实例。
-     * 类不存在（版本差异）时仅记录日志并跳过。
-     */
-    private fun hookConstructors(
-        xposed: XposedInterface,
-        hostClassLoader: ClassLoader,
-        className: String,
-    ) {
-        val cls = try {
-            Class.forName(className, false, hostClassLoader)
-        } catch (t: Throwable) {
-            log(Log.WARN, "class not found, skip: $className")
-            return
-        }
-
-        var hooked = 0
-        for (ctor in cls.declaredConstructors) {
-            try {
-                xposed.hook(ctor)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(object : XposedInterface.Hooker {
-                        override fun intercept(chain: XposedInterface.Chain): Any? {
-                            val result = chain.proceed()
-                            try {
-                                val self = chain.getThisObject()
-                                if (self != null) {
-                                    monitors.add(WeakReference(self))
-                                    log(Log.INFO, "captured: ${self.javaClass.name}")
-                                }
-                            } catch (_: Throwable) {
-                            }
-                            return result
-                        }
-                    })
-                hooked++
-            } catch (t: Throwable) {
-                log(Log.WARN, "hook constructor failed: ${ctor.toGenericString()}", t)
-            }
-        }
-        log(Log.INFO, "hooked $hooked constructor(s) of $className")
-    }
-
-    private fun log(priority: Int, message: String, t: Throwable? = null) {
-        try {
-            if (t == null) Log.println(priority, TAG, "$name: $message")
-            else Log.println(priority, TAG, "$name: $message: $t")
-        } catch (_: Throwable) {
-        }
-    }
+    private fun log(priority: Int, message: String, t: Throwable? = null) =
+        PolicyReflect.log(TAG, priority, "$name: $message", t)
 }

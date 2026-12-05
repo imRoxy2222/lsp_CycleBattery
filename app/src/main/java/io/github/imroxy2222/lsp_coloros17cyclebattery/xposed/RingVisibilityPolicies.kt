@@ -5,7 +5,6 @@ import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.ColorOSFluidC
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.ColorOSShadePolicy
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.HyperOSIslandPolicy
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.HyperOSShadePolicy
-import java.util.Locale
 
 /**
  * 按机型选择电量环可见性策略。
@@ -21,25 +20,25 @@ object RingVisibilityPolicies {
     private val HYPEROS_BRANDS = setOf("xiaomi", "redmi", "poco")
 
     fun forDevice(): List<RingVisibilityPolicy> {
-        val brand = Build.BRAND.orEmpty().lowercase(Locale.US)
-        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase(Locale.US)
+        val brand = Build.BRAND.orEmpty().lowercase()
+        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
+        val isColorOS = brand in COLOROS_BRANDS || manufacturer in COLOROS_BRANDS
+        val isHyperOS = brand in HYPEROS_BRANDS || manufacturer in HYPEROS_BRANDS
 
-        if (brand in COLOROS_BRANDS || manufacturer in COLOROS_BRANDS) {
-            return listOf(
+        return when {
+            isColorOS -> listOf(
                 ColorOSFluidCloudPolicy(),
                 ColorOSShadePolicy(),
             )
-        }
 
-        if (brand in HYPEROS_BRANDS || manufacturer in HYPEROS_BRANDS) {
-            return listOf(
+            isHyperOS -> listOf(
                 HyperOSShadePolicy(),
                 HyperOSIslandPolicy(),
             )
-        }
 
-        // ==== 其他机型适配入口 ====
-        // 例：return listOf(MyDeviceCapsulePolicy())
-        return emptyList()
+            // ==== 其他机型适配入口 ====
+            // 例：listOf(MyDeviceCapsulePolicy())
+            else -> emptyList()
+        }
     }
 }

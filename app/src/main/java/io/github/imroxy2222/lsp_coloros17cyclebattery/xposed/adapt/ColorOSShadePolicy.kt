@@ -4,6 +4,10 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.RingVisibilityPolicy
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.hookConstructors
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.invokeBoolean
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.invokeFloat
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.readField
 import io.github.libxposed.api.XposedInterface
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
@@ -62,14 +66,17 @@ class ColorOSShadePolicy : RingVisibilityPolicy {
         attached = true
         this.onChanged = onChanged
 
-        hookConstructors(xposed, hostClassLoader, PANEL_VIEW_CONTROLLER, panels)
-        hookConstructors(xposed, hostClassLoader, SEPARATE_QS_MANAGER, separateQsManagers)
-
-        try {
-            handler.postDelayed(pollRunnable, POLL_INTERVAL_MS)
-        } catch (t: Throwable) {
-            log(Log.WARN, "start polling failed", t)
+        hookConstructors(xposed, hostClassLoader, PANEL_VIEW_CONTROLLER, TAG) { panel ->
+            panels.add(WeakReference(panel))
+            log(Log.INFO, "captured: ${panel.javaClass.name}")
         }
+        hookConstructors(xposed, hostClassLoader, SEPARATE_QS_MANAGER, TAG) { manager ->
+            separateQsManagers.add(WeakReference(manager))
+            log(Log.INFO, "captured: ${manager.javaClass.name}")
+        }
+
+        runCatching { handler.postDelayed(pollRunnable, POLL_INTERVAL_MS) }
+            .onFailure { log(Log.WARN, "start polling failed", it) }
     }
 
     override fun shouldHide(): Boolean = readHiddenState()
@@ -86,11 +93,10 @@ class ColorOSShadePolicy : RingVisibilityPolicy {
                 }
             } catch (_: Throwable) {
                 // 轮询内部任何异常都不能影响 SystemUI
-            } finally {
-                try {
-                    handler.postDelayed(this, POLL_INTERVAL_MS)
-                } catch (_: Throwable) {
-                }
+            }
+            try {
+                handler.postDelayed(this, POLL_INTERVAL_MS)
+            } catch (_: Throwable) {
             }
         }
     }
@@ -124,8 +130,7 @@ class ColorOSShadePolicy : RingVisibilityPolicy {
         // 通知中心：通知面板展开状态
         if (invokeBoolean(panel, "isPanelExpanded") == true) return true
         // 控制中心：QS 面板的规范展开状态（ShadeRepository.legacyIsQsExpanded）
-        val qsController = readField(panel, "mQsController")
-        if (qsController != null) {
+        readField(panel, "mQsController")?.let { qsController ->
             if (invokeBoolean(qsController, "getExpanded") == true) return true
             if (invokeBoolean(qsController, "isQsVisible") == true) return true
         }
@@ -134,75 +139,6 @@ class ColorOSShadePolicy : RingVisibilityPolicy {
         return fraction > MIN_VISIBLE_FRACTION
     }
 
-    private fun invokeBoolean(target: Any, name: String): Boolean? = try {
-        target.javaClass.getMethod(name).invoke(target) as? Boolean
-    } catch (_: Throwable) {
-        null
-    }
-
-    private fun invokeFloat(target: Any, name: String): Float? = try {
-        (target.javaClass.getMethod(name).invoke(target) as? Number)?.toFloat()
-    } catch (_: Throwable) {
-        null
-    }
-
-    private fun readField(target: Any, name: String): Any? = try {
-        val field = target.javaClass.getDeclaredField(name)
-        field.isAccessible = true
-        field.get(target)
-    } catch (_: Throwable) {
-        null
-    }
-
-    /**
-     * Hook 目标类的所有构造函数以捕获实例。
-     * 类不存在（版本差异）时仅记录日志并跳过。
-     */
-    private fun hookConstructors(
-        xposed: XposedInterface,
-        hostClassLoader: ClassLoader,
-        className: String,
-        target: CopyOnWriteArrayList<WeakReference<Any>>,
-    ) {
-        val cls = try {
-            Class.forName(className, false, hostClassLoader)
-        } catch (t: Throwable) {
-            log(Log.WARN, "class not found, skip: $className")
-            return
-        }
-
-        var hooked = 0
-        for (ctor in cls.declaredConstructors) {
-            try {
-                xposed.hook(ctor)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(object : XposedInterface.Hooker {
-                        override fun intercept(chain: XposedInterface.Chain): Any? {
-                            val result = chain.proceed()
-                            try {
-                                val self = chain.getThisObject()
-                                if (self != null) {
-                                    target.add(WeakReference(self))
-                                    log(Log.INFO, "captured: ${self.javaClass.name}")
-                                }
-                            } catch (_: Throwable) {
-                            }
-                            return result
-                        }
-                    })
-                hooked++
-            } catch (t: Throwable) {
-                log(Log.WARN, "hook constructor failed: ${ctor.toGenericString()}", t)
-            }
-        }
-        log(Log.INFO, "hooked $hooked constructor(s) of $className")
-    }
-
-    private fun log(priority: Int, message: String, t: Throwable? = null) {
-        try {
-            if (t == null) Log.println(priority, TAG, "$name: $message")
-            else Log.println(priority, TAG, "$name: $message: $t")
-        } catch (_: Throwable) {
-        }
-    }
+    private fun log(priority: Int, message: String, t: Throwable? = null) =
+        PolicyReflect.log(TAG, priority, "$name: $message", t)
 }

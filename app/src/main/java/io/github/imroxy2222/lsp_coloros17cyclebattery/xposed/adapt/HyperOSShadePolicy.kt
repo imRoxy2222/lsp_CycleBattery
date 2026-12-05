@@ -4,6 +4,10 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.RingVisibilityPolicy
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.hookConstructors
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.invokeBoolean
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.invokeFloat
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.readField
 import io.github.libxposed.api.XposedInterface
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
@@ -67,15 +71,21 @@ class HyperOSShadePolicy : RingVisibilityPolicy {
         attached = true
         this.onChanged = onChanged
 
-        hookConstructors(xposed, hostClassLoader, PANEL_VIEW_CONTROLLER, panels)
-        hookConstructors(xposed, hostClassLoader, PANEL_EXPAND_CONTROLLER, expandControllers)
-        hookConstructors(xposed, hostClassLoader, CC_HEADER_CONTROLLER, ccHeaders)
-
-        try {
-            handler.postDelayed(pollRunnable, POLL_INTERVAL_MS)
-        } catch (t: Throwable) {
-            log(Log.WARN, "start polling failed", t)
+        hookConstructors(xposed, hostClassLoader, PANEL_VIEW_CONTROLLER, TAG) { panel ->
+            panels.add(WeakReference(panel))
+            log(Log.INFO, "captured: ${panel.javaClass.name}")
         }
+        hookConstructors(xposed, hostClassLoader, PANEL_EXPAND_CONTROLLER, TAG) { controller ->
+            expandControllers.add(WeakReference(controller))
+            log(Log.INFO, "captured: ${controller.javaClass.name}")
+        }
+        hookConstructors(xposed, hostClassLoader, CC_HEADER_CONTROLLER, TAG) { header ->
+            ccHeaders.add(WeakReference(header))
+            log(Log.INFO, "captured: ${header.javaClass.name}")
+        }
+
+        runCatching { handler.postDelayed(pollRunnable, POLL_INTERVAL_MS) }
+            .onFailure { log(Log.WARN, "start polling failed", it) }
     }
 
     override fun shouldHide(): Boolean = readHiddenState()
@@ -92,11 +102,10 @@ class HyperOSShadePolicy : RingVisibilityPolicy {
                 }
             } catch (_: Throwable) {
                 // 轮询内部任何异常都不能影响 SystemUI
-            } finally {
-                try {
-                    handler.postDelayed(this, POLL_INTERVAL_MS)
-                } catch (_: Throwable) {
-                }
+            }
+            try {
+                handler.postDelayed(this, POLL_INTERVAL_MS)
+            } catch (_: Throwable) {
             }
         }
     }
@@ -144,87 +153,13 @@ class HyperOSShadePolicy : RingVisibilityPolicy {
 
     private fun readControlCenterExpanded(header: Any): Boolean {
         // ControlCenterImpl#getExpanded() 是控制中心的规范展开状态
-        val controlCenter = readField(header, "controlCenter")
-        if (controlCenter != null) {
-            if (invokeBoolean(controlCenter, "getExpanded") == true) return true
+        if (readField(header, "controlCenter")?.let { invokeBoolean(it, "getExpanded") == true } == true) {
+            return true
         }
         // 兼容旧版本：header 展开过程中该字段为 true
         return readField(header, "isControlCenterExpanding") as? Boolean == true
     }
 
-    private fun invokeBoolean(target: Any, name: String): Boolean? = try {
-        target.javaClass.getMethod(name).invoke(target) as? Boolean
-    } catch (_: Throwable) {
-        null
-    }
-
-    private fun invokeFloat(target: Any, name: String): Float? = try {
-        (target.javaClass.getMethod(name).invoke(target) as? Number)?.toFloat()
-    } catch (_: Throwable) {
-        null
-    }
-
-    private fun readField(target: Any, name: String): Any? = try {
-        val field = target.javaClass.getDeclaredField(name)
-        field.isAccessible = true
-        field.get(target)
-    } catch (_: Throwable) {
-        try {
-            target.javaClass.getField(name).get(target)
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    /**
-     * Hook 目标类的所有构造函数以捕获实例。
-     * 类不存在（版本差异）时仅记录日志并跳过。
-     */
-    private fun hookConstructors(
-        xposed: XposedInterface,
-        hostClassLoader: ClassLoader,
-        className: String,
-        target: CopyOnWriteArrayList<WeakReference<Any>>,
-    ) {
-        val cls = try {
-            Class.forName(className, false, hostClassLoader)
-        } catch (t: Throwable) {
-            log(Log.WARN, "class not found, skip: $className")
-            return
-        }
-
-        var hooked = 0
-        for (ctor in cls.declaredConstructors) {
-            try {
-                xposed.hook(ctor)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(object : XposedInterface.Hooker {
-                        override fun intercept(chain: XposedInterface.Chain): Any? {
-                            val result = chain.proceed()
-                            try {
-                                val self = chain.getThisObject()
-                                if (self != null) {
-                                    target.add(WeakReference(self))
-                                    log(Log.INFO, "captured: ${self.javaClass.name}")
-                                }
-                            } catch (_: Throwable) {
-                            }
-                            return result
-                        }
-                    })
-                hooked++
-            } catch (t: Throwable) {
-                log(Log.WARN, "hook constructor failed: ${ctor.toGenericString()}", t)
-            }
-        }
-        log(Log.INFO, "hooked $hooked constructor(s) of $className")
-    }
-
-    private fun log(priority: Int, message: String, t: Throwable? = null) {
-        try {
-            if (t == null) Log.println(priority, TAG, "$name: $message")
-            else Log.println(priority, TAG, "$name: $message: $t")
-        } catch (_: Throwable) {
-        }
-    }
+    private fun log(priority: Int, message: String, t: Throwable? = null) =
+        PolicyReflect.log(TAG, priority, "$name: $message", t)
 }

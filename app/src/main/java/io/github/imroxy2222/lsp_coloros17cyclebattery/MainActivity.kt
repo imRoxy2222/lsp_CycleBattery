@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -81,28 +83,44 @@ fun SettingsScreen() {
     var cfg by remember { mutableStateOf(BatteryConfig.defaults()) }
 
     DisposableEffect(Unit) {
+        val mainHandler = Handler(Looper.getMainLooper())
+        var prefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+
         val listener = object : XposedServiceHelper.OnServiceListener {
             override fun onServiceBind(service: XposedService) {
-                serviceBound = true
-                try {
-                    val p = service.getRemotePreferences(BatteryConfig.PREF_GROUP)
-                    prefs = p
-                    cfg = BatteryConfig.read(p)
-                    p.registerOnSharedPreferenceChangeListener { sp, _ ->
-                        cfg = BatteryConfig.read(sp)
-                    }
-                } catch (t: Throwable) {
-                    t.printStackTrace()
+                // 回调线程不保证是主线程，且状态属于 Compose，统一切到主线程
+                mainHandler.post {
+                    if (prefs != null) return@post
+                    runCatching {
+                        val p = service.getRemotePreferences(BatteryConfig.PREF_GROUP)
+                        // RemotePreferences 用 WeakHashMap 保存监听器，必须持有强引用
+                        val l = SharedPreferences.OnSharedPreferenceChangeListener { sp, _ ->
+                            val latest = BatteryConfig.read(sp)
+                            mainHandler.post { cfg = latest }
+                        }
+                        p.registerOnSharedPreferenceChangeListener(l)
+                        prefListener = l
+                        prefs = p
+                        cfg = BatteryConfig.read(p)
+                        serviceBound = true
+                    }.onFailure { it.printStackTrace() }
                 }
             }
 
             override fun onServiceDied(service: XposedService) {
-                serviceBound = false
-                prefs = null
+                mainHandler.post {
+                    prefListener?.let { prefs?.unregisterOnSharedPreferenceChangeListener(it) }
+                    prefListener = null
+                    serviceBound = false
+                    prefs = null
+                }
             }
         }
         XposedServiceHelper.registerListener(listener)
-        onDispose { }
+        onDispose {
+            prefListener?.let { prefs?.unregisterOnSharedPreferenceChangeListener(it) }
+            prefListener = null
+        }
     }
 
     fun commit(block: (SharedPreferences.Editor) -> Unit) {
@@ -294,7 +312,8 @@ fun SettingsScreen() {
 }
 
 @Composable
-private fun SliderRow(    label: String,
+private fun SliderRow(
+    label: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     decimals: Int,
@@ -328,7 +347,7 @@ private fun SliderRow(    label: String,
                     value = text,
                     onValueChange = { input ->
                         // 仅允许数字、小数点、负号
-                        if (input.matches(Regex("^-?[0-9]*\\.?[0-9]*$"))) {
+                        if (input.matches(NUMBER_INPUT)) {
                             text = input
                         }
                     },
@@ -392,7 +411,7 @@ private fun ColorRow(label: String, current: Int, onPick: (Int) -> Unit) {
 
     fun commitHex() {
         val cleaned = hex.trim().removePrefix("#").removePrefix("0x").removePrefix("0X")
-        if (!cleaned.matches(Regex("^[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"))) {
+        if (!cleaned.matches(HEX_INPUT)) {
             invalid = true
             return
         }
@@ -493,6 +512,10 @@ private fun StatusCard(title: String, detail: String, error: Boolean) {
         }
     }
 }
+
+private val NUMBER_INPUT = Regex("^-?[0-9]*\\.?[0-9]*$")
+
+private val HEX_INPUT = Regex("^[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
 
 private val PALETTE = longArrayOf(
     0xFFFFFFFF, 0xFF000000, 0xFF9E9E9E,
