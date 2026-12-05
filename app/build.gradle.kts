@@ -43,6 +43,37 @@ val commitCount: Int = providers.of(CommitCountValueSource::class.java) {
     parameters.projectDir.set(rootDir.absolutePath)
 }.get()
 
+/**
+ * versionName 数据源：取最近可达语义化 tag 的版本部分。
+ * tag 格式为 <版本>-<commit数>（如 2.2-30），旧格式 N-C 不参与匹配。
+ * git 不可用或还没有语义化 tag 时回退为 0.0。
+ */
+interface VersionNameParameters : ValueSourceParameters {
+    @get:Input
+    val projectDir: Property<String>
+}
+
+abstract class VersionNameValueSource : ValueSource<String, VersionNameParameters> {
+    override fun obtain(): String = try {
+        val process = ProcessBuilder(
+            "git", "describe", "--tags", "--abbrev=0", "--match", "[0-9]*.[0-9]*-[0-9]*"
+        )
+            .directory(File(parameters.projectDir.get()))
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().readText().trim()
+        val exitCode = process.waitFor()
+        val version = output.substringBeforeLast('-')
+        if (exitCode == 0 && Regex("""^[0-9]+(\.[0-9]+)+$""").matches(version)) version else "0.0"
+    } catch (_: Throwable) {
+        "0.0"
+    }
+}
+
+val releaseVersionName: String = providers.of(VersionNameValueSource::class.java) {
+    parameters.projectDir.set(rootDir.absolutePath)
+}.get()
+
 android {
     namespace = "io.github.imroxy2222.lsp_coloros17cyclebattery"
     compileSdk {
@@ -56,7 +87,7 @@ android {
         minSdk = 35
         targetSdk = 37
         versionCode = commitCount
-        versionName = "2.1"
+        versionName = releaseVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

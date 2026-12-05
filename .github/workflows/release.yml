@@ -1,14 +1,14 @@
 name: Release
 
-# 打 tag（N-C 格式）自动构建并发布 Release
+# 打 tag（<版本>-<commit数> 格式，如 2.2-30）自动构建并发布 Release
 # 规则：
-#   1. tag 格式必须为 N-C（如 1-8），N 为版本序号从 1 开始，C 为该提交在 master 上的 commit 数
-#   2. 必须已存在 N-1 号 tag 才允许打 N（严格连续，不允许跳号/重号）
+#   1. tag 格式必须为 <版本>-<commit数>，C 为该提交在 master 上的 commit 数
+#   2. 同一版本不可重复；上一版为语义化 tag 时版本必须递增（旧格式 N-C 不参与比较）
 #   3. tag 所指提交必须在 master 分支上，且实际 commit 数必须等于 C
 on:
   push:
     tags:
-      - '[0-9]*-[0-9]*'
+      - '[0-9.]*-[0-9]*'
 
 permissions:
   contents: write
@@ -29,24 +29,31 @@ jobs:
         run: |
           set -euo pipefail
 
-          # ---- 1) 格式校验：N-C ----
-          if ! [[ "$TAG" =~ ^([0-9]+)-([0-9]+)$ ]]; then
-            echo "::error::tag 必须为 N-C 格式（如 1-8），当前为: $TAG"
+          # ---- 1) 格式校验：<版本>-<commit数>（如 2.2-30）----
+          if ! [[ "$TAG" =~ ^([0-9]+(\.[0-9]+)+)-([0-9]+)$ ]]; then
+            echo "::error::tag 必须为 <版本>-<commit数> 格式（如 2.2-30），当前为: $TAG"
             exit 1
           fi
-          N="${BASH_REMATCH[1]}"
-          C="${BASH_REMATCH[2]}"
+          V="${BASH_REMATCH[1]}"
+          C="${BASH_REMATCH[3]}"
 
-          # ---- 2) 序号校验：必须存在 N-1 才能打 N ----
-          # 排除本次推送的 tag 自身后统计已有版本 tag 数量，下一个序号应为 COUNT+1
-          # 注意：首次发布时 git tag --list 输出为空，grep 无匹配会返回 1，
-          # 在 set -euo pipefail 下会静默退出，故用 { ... || true; } 吞掉 grep 的退出码
-          COUNT=$(git tag --list '[0-9]*-[0-9]*' | { grep -v "^${TAG}$" || true; } | wc -l)
-          EXPECTED=$((COUNT + 1))
-          if [ "$N" -ne "$EXPECTED" ]; then
-            echo "::error::序号不连续：已有 $COUNT 个版本 tag，下一个序号必须为 $EXPECTED，收到 $N"
-            echo "       （N=1 时要求此前没有任何版本 tag；打 N 前必须已存在 N-1）"
+          # ---- 2) 版本校验：同一版本不可重复；上一版为语义化 tag 时必须递增 ----
+          SAME=$(git tag --list "${V}-*" | { grep -vx "$TAG" || true; })
+          if [ -n "$SAME" ]; then
+            echo "::error::版本 $V 已存在 tag: $SAME（同一版本不能重复发布）"
             exit 1
+          fi
+
+          SHA=$(git rev-list -n 1 "$TAG")
+          PREV=$(git describe --tags --abbrev=0 "${SHA}^" 2>/dev/null || true)
+          # 旧格式（N-C）没有语义版本，仅作为 changelog 起点，不参与版本比较
+          if [[ "$PREV" =~ ^([0-9]+(\.[0-9]+)+)-[0-9]+$ ]]; then
+            PREV_V="${BASH_REMATCH[1]}"
+            LOWEST=$(printf '%s\n%s\n' "$PREV_V" "$V" | sort -V | head -1)
+            if [ "$LOWEST" != "$PREV_V" ] || [ "$PREV_V" = "$V" ]; then
+              echo "::error::版本必须大于上一版 $PREV_V，当前为 $V"
+              exit 1
+            fi
           fi
 
           # ---- 3) 位置校验：tag 必须打在 master 上 ----
@@ -65,7 +72,7 @@ jobs:
           fi
 
           echo "TAG_NAME=$TAG" >> "$GITHUB_ENV"
-          echo "校验通过：tag=$TAG 序号=$N commit数=$C"
+          echo "校验通过：tag=$TAG 版本=$V commit数=$C"
 
       - name: 配置 JDK
         uses: actions/setup-java@v4
@@ -122,13 +129,12 @@ jobs:
           echo "versionCode=$VC versionName=$VN 与 tag 一致"
 
       # 生成 Release 说明：版本行 + 本次版本包含的提交列表 + 安装说明
-      # 上一版本 tag 从 N-C 标签中按版本号倒序取（如 3-15 的上一版为 2-12）
+      # 上一版本 tag 取当前 tag 父提交上最近的可达 tag（兼容旧的 N-C tag）
       - name: 生成 Release 说明
         run: |
           set -euo pipefail
           TAG="$TAG_NAME"
-          PREV=$(git tag --sort=-version:refname --list '[0-9]*-[0-9]*' \
-            | { grep -v "^${TAG}$" || true; } | head -1)
+          PREV=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
           if [ -n "$PREV" ]; then
             COMMITS=$(git log --reverse --no-merges --format='#%h %s' "$PREV..$TAG")
           else
@@ -148,7 +154,7 @@ jobs:
       - name: 发布 Release
         uses: softprops/action-gh-release@v2
         with:
-          name: 环形电量 v${{ github.ref_name }}
+          name: 环形电量 v${{ env.APK_VN }} (${{ github.ref_name }})
           body: ${{ env.RELEASE_BODY }}
           files: app/build/outputs/apk/release/app-release.apk
           generate_release_notes: true
