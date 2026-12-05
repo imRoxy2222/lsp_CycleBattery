@@ -12,6 +12,20 @@ object BatteryConfig {
     /** RemotePreferences 分组名，两端必须一致 */
     const val PREF_GROUP = "ring_battery_settings"
 
+    /** SystemUI 包名（模块 App 向 SystemUI 进程查询运行状态时使用） */
+    const val SYSTEMUI_PACKAGE = "com.android.systemui"
+
+    /** SystemUI 进程 → 模块 App：上报可见性策略的运行方式（事件驱动 / 轮询） */
+    const val ACTION_DRIVER_STATUS =
+        "io.github.imroxy2222.lsp_coloros17cyclebattery.DRIVER_STATUS"
+
+    /** 模块 App → SystemUI 进程：请求重新上报运行状态 */
+    const val ACTION_QUERY_DRIVER_STATUS =
+        "io.github.imroxy2222.lsp_coloros17cyclebattery.QUERY_DRIVER_STATUS"
+
+    /** 运行状态文本（按策略逐行列出） */
+    const val EXTRA_DRIVER_STATUS = "driver_status"
+
     const val KEY_ENABLED = "enabled"
     const val KEY_SIZE_DP = "size_dp"
     const val KEY_OFFSET_X_DP = "offset_x_dp"
@@ -25,7 +39,7 @@ object BatteryConfig {
     const val DEFAULT_ENABLED = true
     const val DEFAULT_SIZE_DP = 27f
     const val DEFAULT_OFFSET_X_DP = 0f
-    const val DEFAULT_OFFSET_Y_DP = 1.5f
+    const val DEFAULT_OFFSET_Y_DP = 1.6f
     const val DEFAULT_STROKE_DP = 3.5f
     const val DEFAULT_COLOR_NORMAL = 0xFF2196F3.toInt()
     const val DEFAULT_COLOR_CHARGING = 0xFF31CA56.toInt()

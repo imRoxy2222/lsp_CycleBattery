@@ -39,7 +39,7 @@ internal data class EventHookSpec(
  */
 internal abstract class EventDrivenRingVisibilityPolicy(
     override val name: String,
-    private val pollIntervalMs: Long,
+    internal val pollIntervalMs: Long,
 ) : RingVisibilityPolicy {
 
     private var onChanged: (() -> Unit)? = null
@@ -51,6 +51,10 @@ internal abstract class EventDrivenRingVisibilityPolicy(
     private var attached: Boolean = false
 
     private var polling: Boolean = false
+
+    /** 是否已回退到轮询兜底（事件源未全部命中），供模块 App 展示运行状态 */
+    internal val isPolling: Boolean
+        get() = polling
 
     /** 当前是否应隐藏电量环（各厂商状态读取） */
     protected abstract fun readHidden(): Boolean

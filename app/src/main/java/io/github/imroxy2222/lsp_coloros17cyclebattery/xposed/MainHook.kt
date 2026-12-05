@@ -2,7 +2,10 @@ package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed
 
 import android.app.Application
 import android.app.Instrumentation
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -14,6 +17,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import dalvik.system.PathClassLoader
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.EventDrivenRingVisibilityPolicy
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
@@ -105,6 +109,16 @@ class MainHook : XposedModule() {
     @Volatile
     private var policyHidden: Boolean = false
 
+    /** 可见性策略的运行方式文本（事件驱动 / 轮询），供模块 App 展示 */
+    @Volatile
+    private var driverStatus: String? = null
+
+    /** 模块 App 包名（向模块 App 广播运行状态时使用） */
+    private var modulePackageName: String? = null
+
+    /** 是否已注册"查询运行状态"广播接收器 */
+    private var driverStatusReceiverRegistered = false
+
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         super.onModuleLoaded(param)
         log(Log.INFO, TAG, "module loaded, process=${param.processName}")
@@ -115,6 +129,7 @@ class MainHook : XposedModule() {
         if (param.packageName != TARGET_PACKAGE) return
         try {
             val moduleInfo = moduleApplicationInfo
+            modulePackageName = moduleInfo.packageName
             // 模块 APK 的类加载器（父加载器指向宿主，便于将来解析宿主类）
             val moduleCl = PathClassLoader(
                 moduleInfo.sourceDir,
@@ -186,6 +201,8 @@ class MainHook : XposedModule() {
                             val app = chain.getArg(0) as? Application
                             if (app != null) {
                                 appContext = app.applicationContext
+                                registerDriverStatusReceiver(app.applicationContext)
+                                broadcastDriverStatus()
                                 syncOverlay(app.applicationContext)
                             }
                         } catch (t: Throwable) {
@@ -271,6 +288,8 @@ class MainHook : XposedModule() {
             val policies = RingVisibilityPolicies.forDevice()
             if (policies.isEmpty()) {
                 log(Log.INFO, TAG, "no ring visibility policy for this device")
+                driverStatus = buildDriverStatus(policies)
+                broadcastDriverStatus()
                 return
             }
             policies.forEach { policy ->
@@ -279,6 +298,8 @@ class MainHook : XposedModule() {
                     .onFailure { log(Log.WARN, TAG, "attach policy ${policy.name} failed", it) }
             }
             visibilityPolicies = policies
+            driverStatus = buildDriverStatus(policies)
+            broadcastDriverStatus()
         } catch (t: Throwable) {
             log(Log.ERROR, TAG, "attach visibility policies failed", t)
         }
@@ -312,6 +333,54 @@ class MainHook : XposedModule() {
             method.invoke(view, *args)
         } catch (t: Throwable) {
             log(Log.WARN, TAG, errorMessage, t)
+        }
+    }
+
+    /** 汇总各策略的运行方式（事件驱动 / 轮询兜底），供模块 App 展示 */
+    private fun buildDriverStatus(policies: List<RingVisibilityPolicy>): String {
+        if (policies.isEmpty()) return "未适配机型：仅全屏时隐藏（无额外策略）"
+        return policies.joinToString("\n") { policy ->
+            val mode = when {
+                policy !is EventDrivenRingVisibilityPolicy -> "自定义实现"
+                policy.isPolling -> "轮询兜底（${policy.pollIntervalMs}ms）"
+                else -> "事件驱动"
+            }
+            "${policy.name}：$mode"
+        }
+    }
+
+    /** 注册"查询运行状态"广播：模块 App 打开设置页时请求 SystemUI 回传当前运行方式 */
+    private fun registerDriverStatusReceiver(context: Context) {
+        if (driverStatusReceiverRegistered) return
+        try {
+            context.registerReceiver(
+                object : BroadcastReceiver() {
+                    override fun onReceive(context: Context?, intent: Intent?) {
+                        broadcastDriverStatus()
+                    }
+                },
+                IntentFilter(BatteryConfig.ACTION_QUERY_DRIVER_STATUS),
+                Context.RECEIVER_EXPORTED,
+            )
+            driverStatusReceiverRegistered = true
+        } catch (t: Throwable) {
+            log(Log.WARN, TAG, "register driver status receiver failed", t)
+        }
+    }
+
+    /** 把运行状态广播给模块 App（RemotePreferences 在宿主进程内只读，故用广播回传） */
+    private fun broadcastDriverStatus() {
+        val status = driverStatus ?: return
+        val context = appContext ?: return
+        val target = modulePackageName ?: return
+        try {
+            context.sendBroadcast(
+                Intent(BatteryConfig.ACTION_DRIVER_STATUS)
+                    .setPackage(target)
+                    .putExtra(BatteryConfig.EXTRA_DRIVER_STATUS, status),
+            )
+        } catch (t: Throwable) {
+            log(Log.WARN, TAG, "broadcast driver status failed", t)
         }
     }
 

@@ -1,7 +1,10 @@
 package io.github.imroxy2222.lsp_coloros17cyclebattery
 
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -80,9 +83,47 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun SettingsScreen() {
+    val context = LocalContext.current
     var prefs by remember { mutableStateOf<SharedPreferences?>(null) }
     var serviceBound by remember { mutableStateOf(false) }
     var cfg by remember { mutableStateOf(BatteryConfig.defaults()) }
+    var driverStatus by remember { mutableStateOf<String?>(null) }
+
+    // SystemUI 进程上报可见性策略的运行方式（事件驱动 / 轮询兜底）。
+    // RemotePreferences 在宿主进程内只读，因此运行状态通过广播回传。
+    DisposableEffect(Unit) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val status = intent?.getStringExtra(BatteryConfig.EXTRA_DRIVER_STATUS)
+                if (!status.isNullOrBlank()) driverStatus = status
+            }
+        }
+        val registered = runCatching {
+            context.registerReceiver(
+                receiver,
+                IntentFilter(BatteryConfig.ACTION_DRIVER_STATUS),
+                Context.RECEIVER_EXPORTED,
+            )
+        }.isSuccess
+        if (registered) {
+            // 状态在 SystemUI 启动时确定，本页晚于其启动打开，需要主动查询一次
+            try {
+                context.sendBroadcast(
+                    Intent(BatteryConfig.ACTION_QUERY_DRIVER_STATUS)
+                        .setPackage(BatteryConfig.SYSTEMUI_PACKAGE),
+                )
+            } catch (_: Throwable) {
+            }
+        }
+        onDispose {
+            if (registered) {
+                try {
+                    context.unregisterReceiver(receiver)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         val mainHandler = Handler(Looper.getMainLooper())
@@ -142,7 +183,7 @@ fun SettingsScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            text = "ColorOS 17 环形电量",
+            text = "环形电量",
             fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
         )
@@ -160,6 +201,12 @@ fun SettingsScreen() {
                 error = false,
             )
         }
+        StatusCard(
+            title = "运行状态",
+            detail = driverStatus
+                ?: "尚未收到 SystemUI 上报，请确认模块已启用并重启\"系统界面\"后重新打开本页。",
+            error = false,
+        )
         // ---------------- 开关 ----------------
         Card(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -178,14 +225,8 @@ fun SettingsScreen() {
                 )
             }
         }
-        StatusCard(
-            title = "隐藏原电池图标",
-            detail = "请在系统设置（或 ColorOS 的状态栏设置）中隐藏电池图标，隐藏后 WiFi、信号等图标会自动补位。本模块不改动系统图标，只负责在摄像头周围绘制电量环。",
-            error = false,
-        )
 
         // ---------------- 隐藏桌面图标 ----------------
-        val context = LocalContext.current
         var launcherHidden by remember { mutableStateOf(isLauncherHidden(context)) }
         Card(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -196,11 +237,6 @@ fun SettingsScreen() {
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("隐藏桌面图标", fontSize = 16.sp)
-                    Text(
-                        "隐藏后仅可从 LSPosed 管理器的\"启动\"按钮进入本页面",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
                 Switch(
                     checked = launcherHidden,
