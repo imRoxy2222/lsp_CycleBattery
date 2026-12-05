@@ -56,7 +56,7 @@ android {
         minSdk = 35
         targetSdk = 37
         versionCode = commitCount
-        versionName = "2.0"
+        versionName = "2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
