@@ -7,18 +7,17 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Rect
 import android.graphics.RectF
 import android.os.BatteryManager
-import android.view.DisplayCutout
 import android.view.View
 
 /**
  * 摄像头环形电量 View（Kotlin 实现）。
  *
  * 由 MainHook 在 SystemUI 进程内通过 WindowManager 添加为一个
- * 不可触摸、不获焦、全屏透明的系统内部窗口（TYPE_STATUS_BAR_SUB_PANEL），
- * 以屏幕摄像头切孔（DisplayCutout）的中心为圆心自绘电量环。
+ * 仅覆盖摄像头切孔周围的透明小窗口（TYPE_STATUS_BAR_SUB_PANEL），
+ * 窗口中心即切孔中心（MainHook 负责定位），本 View 在自身中心绘制电量环。
+ * 小窗口 + 空触摸区域可避免部分 ROM（如 HyperOS）忽略 NOT_TOUCHABLE 时锁死整屏触摸。
  *
  * 状态来源：ACTION_BATTERY_CHANGED 系统广播（电量、是否充电）；
  *           顶部应用请求隐藏状态栏（沉浸式全屏内容）时由 MainHook 经
@@ -205,9 +204,9 @@ class CameraRingView(context: Context) : View(context) {
         if (width == 0 || height == 0) return
 
         val density = resources.displayMetrics.density
-        val center = cameraCenter()
-        val cx = center[0] + offsetXDp * density
-        val cy = center[1] + offsetYDp * density
+        // 窗口由 MainHook 定位并缩放到切孔中心，直接使用窗口中心绘制
+        val cx = width / 2f
+        val cy = height / 2f
         val stroke = Math.max(strokeWidthDp * density, 1f)
         val radius = Math.max(sizeDp * density / 2f - stroke / 2f, 1f)
 
@@ -229,33 +228,4 @@ class CameraRingView(context: Context) : View(context) {
         levelPaint.color = color
         canvas.drawArc(ringRect, -90f, clamped * 3.6f, false, levelPaint)
     }
-
-    /** 计算摄像头切孔中心（当前屏幕坐标系），找不到切孔时回退到屏幕顶部中央 */
-    private fun cameraCenter(): FloatArray {
-        try {
-            val cutout = display?.cutout
-            val rect = cutoutRect(cutout)
-            if (rect != null && rect.width() > 0 && rect.height() > 0) {
-                return floatArrayOf(rect.exactCenterX(), rect.exactCenterY())
-            }
-        } catch (_: Throwable) {
-        }
-        return floatArrayOf(width / 2f, dp(24f))
-    }
-
-    /** 取四边中第一个非空的切孔矩形 */
-    private fun cutoutRect(cutout: DisplayCutout?): Rect? {
-        if (cutout == null) return null
-        var rect = cutout.boundingRectTop
-        if (rect != null && rect.width() > 0 && rect.height() > 0) return rect
-        rect = cutout.boundingRectLeft
-        if (rect != null && rect.width() > 0 && rect.height() > 0) return rect
-        rect = cutout.boundingRectRight
-        if (rect != null && rect.width() > 0 && rect.height() > 0) return rect
-        rect = cutout.boundingRectBottom
-        if (rect != null && rect.width() > 0 && rect.height() > 0) return rect
-        return null
-    }
-
-    private fun dp(value: Float): Float = value * resources.displayMetrics.density
 }

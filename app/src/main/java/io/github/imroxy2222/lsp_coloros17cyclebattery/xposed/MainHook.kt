@@ -5,9 +5,12 @@ import android.app.Instrumentation
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.DisplayCutout
+import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import dalvik.system.PathClassLoader
@@ -29,8 +32,10 @@ import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
  *    —— CommandQueue 是 AOSP 上游代码（非 ColorOS 私有），system_server 在
  *    顶部应用请求隐藏状态栏（沉浸式全屏：相册看图、视频、阅读等）时推送此回调。
  *    电量环随之隐藏，状态栏恢复时恢复显示。
- *  - 随后在 SystemUI 进程内通过 WindowManager 添加一个全屏透明、不可触摸的系统内部
- *    窗口（TYPE_STATUS_BAR_SUB_PANEL），由 CameraRingView 以摄像头切孔为中心绘制电量环。
+ *  - 随后在 SystemUI 进程内通过 WindowManager 添加一个**仅覆盖摄像头切孔周围**的
+ *    小尺寸透明窗口（TYPE_STATUS_BAR_SUB_PANEL），由 CameraRingView 在窗口中心绘制电量环。
+ *    不用全屏窗口：部分 ROM（如 HyperOS）会忽略 FLAG_NOT_TOUCHABLE，全屏窗口会吃掉
+ *    导航栏与状态栏之外的所有触摸；小窗口即使被误判为可触摸，也只影响摄像头附近。
  *  - 隐藏系统电池图标请使用 ColorOS 自带的设置项，其他状态栏图标会自然补位。
  *
  * 该方案不需要 DexKit；Hook 设置 ExceptionMode.PROTECTIVE 并逐层 try-catch，
@@ -48,6 +53,9 @@ class MainHook : XposedModule() {
 
         /** AOSP 上游的 SystemUI CommandQueue（非 ColorOS 私有），承载沉浸式状态回调 */
         private const val COMMAND_QUEUE_CLASS = "com.android.systemui.statusbar.CommandQueue"
+
+        /** 悬浮窗在电量环外径之外额外留出的总边距（dp） */
+        private const val OVERLAY_PADDING_DP = 8f
     }
 
     private val prefs: SharedPreferences by lazy {
@@ -348,6 +356,7 @@ class MainHook : XposedModule() {
         val view = overlayView
         if (view != null) {
             applyViewConfig(view)
+            updateOverlayLayout(ctx, view)
             return
         }
 
@@ -361,7 +370,7 @@ class MainHook : XposedModule() {
         }
 
         try {
-            wm.addView(created, buildParams())
+            wm.addView(created, buildParams(ctx, cfg))
             overlayView = created
             log(Log.INFO, TAG, "camera ring overlay added")
         } catch (t: Throwable) {
@@ -373,14 +382,34 @@ class MainHook : XposedModule() {
         applyPolicyHiddenState(created)
     }
 
+    /** 配置变化后按最新的环大小/偏移重排小窗口 */
+    private fun updateOverlayLayout(ctx: Context, view: View) {
+        try {
+            val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            wm.updateViewLayout(view, buildParams(ctx, readCfg()))
+        } catch (t: Throwable) {
+            log(Log.WARN, TAG, "update overlay layout failed", t)
+        }
+    }
+
     /**
-     * 全屏透明系统窗口参数：
+     * 摄像头切孔周围的透明小窗口：
      *  - 类型用系统内部窗口（SystemUI 进程持有 INTERNAL_SYSTEM_WINDOW 权限），
      *    不走 TYPE_APPLICATION_OVERLAY，不占悬浮窗权限、不出现在"显示在应用上层"列表
-     *  - NOT_TOUCHABLE 保证不遮挡触摸事件，其他应用的
+     *  - 窗口只覆盖电量环绘制区域，避免部分 ROM 忽略 NOT_TOUCHABLE 时锁死整屏触摸
+     *  - NOT_TOUCHABLE 保证在正常 ROM 上不遮挡触摸事件，其他应用的
      *    FLAG_WINDOW_IS_OBSCURED 检测不会触发
      */
-    private fun buildParams(): WindowManager.LayoutParams {
+    private fun buildParams(ctx: Context, cfg: BatteryConfig.Cfg): WindowManager.LayoutParams {
+        val density = ctx.resources.displayMetrics.density
+        val screenWidth = ctx.resources.displayMetrics.widthPixels
+        val center = cutoutCenter(ctx, screenWidth, density)
+        val cx = center[0] + cfg.offsetXDp * density
+        val cy = center[1] + cfg.offsetYDp * density
+        val sizePx = ((cfg.sizeDp + cfg.strokeWidthDp + OVERLAY_PADDING_DP) * density)
+            .toInt()
+            .coerceAtLeast(1)
+
         val type = try {
             val f = WindowManager.LayoutParams::class.java.getField("TYPE_STATUS_BAR_SUB_PANEL")
             f.getInt(null)
@@ -388,8 +417,8 @@ class MainHook : XposedModule() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         }
         return WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+            sizePx,
+            sizePx,
             type,
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -399,10 +428,49 @@ class MainHook : XposedModule() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             title = "CycleBatteryRing"
+            gravity = Gravity.TOP or Gravity.LEFT
+            x = (cx - sizePx / 2f).toInt()
+            y = (cy - sizePx / 2f).toInt()
+            // 允许进入摄像头切孔区域，且不被状态栏/导航栏 inset 推移
+            layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            setFitInsetsTypes(0)
+            setFitInsetsSides(0)
         }
     }
 
-    /** 通过反射把配置推送到 CameraRingView（纯 Java 类，避免 Kotlin Intrinsics 问题） */
+    /** 摄像头切孔中心（屏幕坐标），无切孔时回退到顶部中央 */
+    private fun cutoutCenter(
+        ctx: Context,
+        screenWidth: Int,
+        density: Float,
+    ): FloatArray {
+        try {
+            val cutout = ctx.display?.cutout
+            val rect = cutoutRect(cutout)
+            if (rect != null && rect.width() > 0 && rect.height() > 0) {
+                return floatArrayOf(rect.exactCenterX(), rect.exactCenterY())
+            }
+        } catch (_: Throwable) {
+        }
+        return floatArrayOf(screenWidth / 2f, 24f * density)
+    }
+
+    /** 取四边中第一个非空的切孔矩形 */
+    private fun cutoutRect(cutout: DisplayCutout?): Rect? {
+        if (cutout == null) return null
+        var rect = cutout.boundingRectTop
+        if (rect != null && rect.width() > 0 && rect.height() > 0) return rect
+        rect = cutout.boundingRectLeft
+        if (rect != null && rect.width() > 0 && rect.height() > 0) return rect
+        rect = cutout.boundingRectRight
+        if (rect != null && rect.width() > 0 && rect.height() > 0) return rect
+        rect = cutout.boundingRectBottom
+        if (rect != null && rect.width() > 0 && rect.height() > 0) return rect
+        return null
+    }
+
+    /** 通过反射把配置推送到 CameraRingView */
     private fun applyViewConfig(view: View) {
         try {
             val cfg = readCfg()
