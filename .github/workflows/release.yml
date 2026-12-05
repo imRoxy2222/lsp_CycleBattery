@@ -19,7 +19,7 @@ jobs:
     steps:
       # versionCode 依赖 git 完整历史（git rev-list --count），必须 fetch-depth: 0
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -74,13 +74,13 @@ jobs:
           echo "校验通过：tag=$TAG 版本=$V commit数=$C"
 
       - name: 配置 JDK
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
 
       - name: 配置 Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       # 优先使用仓库 Secrets 中的密钥（推荐，配合密钥不提交仓库）；
       # 若未配置 Secrets，则回退使用仓库内已提交的 keystore/ 与 keystore.properties
@@ -151,7 +151,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: 发布 Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: 环形电量 v${{ env.APK_VN }} (${{ github.ref_name }})
           body: ${{ env.RELEASE_BODY }}
