@@ -1,6 +1,7 @@
 package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.colorscheme
 
 import android.content.Context
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.AdaptFeature
 import io.github.libxposed.api.XposedInterface
 
 /**
@@ -36,6 +37,9 @@ interface RingColorScheme {
 
     /** 适配名称（仅用于日志） */
     val name: String
+
+    /** 该适配实现的配色功能（供模块界面展示） */
+    val feature: AdaptFeature
 
     /**
      * 安装配色信号监听。在 SystemUI 进程启动早期调用一次，此时 Application

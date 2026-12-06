@@ -233,5 +233,9 @@ adb shell settings delete secure mz_current_power_mode
 来接收状态栏明暗变化；具体接入方式需要结合模块现有的 `CameraRingView` 配置刷新流程。
 
 > 以上改造已落地到模块代码：普通色与轨道色拆成浅底/深底两套，通过
-> `DarkIconDispatcher` 的 `darkIntensity > 0.5f` 自动切换；默认色值改为 Flyme 的
+> `DarkIconDispatcherImpl#mDarkIntensity` 自动切换；默认色值改为 Flyme 的
 > `#088BFF / #FFFFFF / #20D013 / #F6400F / #FFAC26`，并新增省电模式状态。
+>
+> 魅族专用实现在 `FlymeRingColorScheme`：背景明暗读取
+> `DarkIconDispatcherImpl#mDarkIntensity`，省电模式监听
+> `Settings.Secure.mz_current_power_mode`（值为 2），与系统自带环形电量一致。

@@ -15,7 +15,8 @@ import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.BatteryConfig
 object RingColorSchemes {
 
     fun forDevice(): RingColorScheme? = when {
-        BatteryConfig.isRingColorAdapted() -> ColorOSRingColorScheme()
+        BatteryConfig.isColorOSDevice() -> ColorOSRingColorScheme()
+        BatteryConfig.isFlymeDevice() -> FlymeRingColorScheme()
 
         // ==== 其他机型配色适配入口 ====
         // 例：isMyBrand -> MyDeviceRingColorScheme()

@@ -53,8 +53,14 @@ object BatteryConfig {
 
     const val DEFAULT_LOW_LEVEL = 30
 
+    /** ColorOS 系厂商 */
+    private val COLOROS_BRANDS = setOf("oppo", "oneplus", "realme", "oplus")
+
+    /** Flyme 系厂商 */
+    private val FLYME_BRANDS = setOf("meizu")
+
     /** 已具备配色适配能力的厂商（与 xposed.colorscheme 注册表保持一致） */
-    private val COLOR_SCHEME_BRANDS = setOf("oppo", "oneplus", "realme", "oplus")
+    private val COLOR_SCHEME_BRANDS = COLOROS_BRANDS + FLYME_BRANDS
 
     /** 小米系厂商 */
     private val XIAOMI_BRANDS = setOf("xiaomi", "redmi", "poco")
@@ -62,16 +68,31 @@ object BatteryConfig {
     /** vivo 系厂商 */
     private val VIVO_BRANDS = setOf("vivo", "iqoo")
 
-    /** 当前系统的 OS 名称，用于“未适配”提示（如 ColorOS / HyperOS / OriginOS） */
+    /** 当前系统的 OS 名称，用于“未适配”提示（如 ColorOS / Flyme / HyperOS / OriginOS） */
     fun systemOsName(): String {
         val brand = Build.BRAND.orEmpty().lowercase()
         val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
         return when {
-            brand in COLOR_SCHEME_BRANDS || manufacturer in COLOR_SCHEME_BRANDS -> "ColorOS"
+            brand in COLOROS_BRANDS || manufacturer in COLOROS_BRANDS -> "ColorOS"
+            brand in FLYME_BRANDS || manufacturer in FLYME_BRANDS -> "Flyme"
             brand in XIAOMI_BRANDS || manufacturer in XIAOMI_BRANDS -> "HyperOS"
             brand in VIVO_BRANDS || manufacturer in VIVO_BRANDS -> "OriginOS"
             else -> "Android"
         }
+    }
+
+    /** 当前是否为 ColorOS 系设备 */
+    fun isColorOSDevice(): Boolean {
+        val brand = Build.BRAND.orEmpty().lowercase()
+        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
+        return brand in COLOROS_BRANDS || manufacturer in COLOROS_BRANDS
+    }
+
+    /** 当前是否为 Flyme（魅族）设备 */
+    fun isFlymeDevice(): Boolean {
+        val brand = Build.BRAND.orEmpty().lowercase()
+        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
+        return brand in FLYME_BRANDS || manufacturer in FLYME_BRANDS
     }
 
     /**
@@ -82,6 +103,37 @@ object BatteryConfig {
         val brand = Build.BRAND.orEmpty().lowercase()
         val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
         return brand in COLOR_SCHEME_BRANDS || manufacturer in COLOR_SCHEME_BRANDS
+    }
+
+    /** 当前是否为 HyperOS（小米系）设备 */
+    fun isHyperOSDevice(): Boolean {
+        val brand = Build.BRAND.orEmpty().lowercase()
+        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
+        return brand in XIAOMI_BRANDS || manufacturer in XIAOMI_BRANDS
+    }
+
+    /**
+     * 当前机型可用的适配功能，供模块界面展示。
+     * 机型判断必须与 RingVisibilityPolicies / RingColorSchemes 中的实际注册保持一致，
+     * 否则界面展示的能力与实际生效能力会不符。
+     */
+    fun adaptedFeatures(): List<AdaptFeature> = when {
+        isColorOSDevice() -> listOf(
+            AdaptFeatures.COLOROS_FLUID_CLOUD,
+            AdaptFeatures.COLOROS_SHADE,
+            AdaptFeatures.COLOROS_COLOR,
+        )
+
+        isHyperOSDevice() -> listOf(
+            AdaptFeatures.HYPEROS_SHADE,
+            AdaptFeatures.HYPEROS_ISLAND,
+        )
+
+        isFlymeDevice() -> listOf(
+            AdaptFeatures.FLYME_COLOR,
+        )
+
+        else -> emptyList()
     }
 
     /** 电量环外径上下限（dp，圆心为摄像头切孔中心） */
@@ -134,5 +186,47 @@ object BatteryConfig {
         colorTrackDark = prefs.getInt(KEY_COLOR_TRACK_DARK, DEFAULT_COLOR_TRACK_DARK),
         lowLevelThreshold = prefs.getInt(KEY_LOW_LEVEL, DEFAULT_LOW_LEVEL)
             .coerceIn(LOW_LEVEL_MIN, LOW_LEVEL_MAX),
+    )
+}
+
+/**
+ * 一项机型适配功能的展示文案（供模块界面使用）。
+ *
+ * 文案由各适配实现（RingVisibilityPolicy / RingColorScheme）的 feature 属性复用，
+ * 保证界面展示与实际实现始终一致。
+ */
+data class AdaptFeature(val title: String, val summary: String)
+
+/** 各机型适配功能文案；与 RingVisibilityPolicies / RingColorSchemes 的注册对应 */
+object AdaptFeatures {
+
+    val COLOROS_FLUID_CLOUD = AdaptFeature(
+        title = "流体云自动隐藏",
+        summary = "流体云胶囊出现时，电量环自动隐藏，避免遮挡额头区域",
+    )
+
+    val COLOROS_SHADE = AdaptFeature(
+        title = "下拉面板自动隐藏",
+        summary = "通知中心 / 控制中心下拉展开时，电量环自动隐藏",
+    )
+
+    val COLOROS_COLOR = AdaptFeature(
+        title = "状态栏自动变色",
+        summary = "根据状态栏背景明暗自动切换颜色，并支持深色背景与省电模式配色",
+    )
+
+    val HYPEROS_SHADE = AdaptFeature(
+        title = "下拉面板自动隐藏",
+        summary = "通知中心 / 控制中心下拉展开时，电量环自动隐藏",
+    )
+
+    val HYPEROS_ISLAND = AdaptFeature(
+        title = "灵动岛自动隐藏",
+        summary = "焦点通知 / 媒体岛显示时，电量环自动隐藏让位",
+    )
+
+    val FLYME_COLOR = AdaptFeature(
+        title = "状态栏自动变色",
+        summary = "根据状态栏背景明暗自动切换颜色，并支持深色背景与省电模式配色",
     )
 }
