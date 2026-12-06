@@ -32,8 +32,9 @@ object HideFeatures {
 
     val HYPEROS_BATTERY_ICON = HideFeature(
         key = BatteryConfig.KEY_HIDE_BATTERY_ICON,
-        title = "隐藏电量图标",
-        summary = "隐藏状态栏右侧的系统电量图标与百分比（电量环已显示电量）",
+        title = "自动隐藏电量图标",
+        summary = "竖屏时隐藏系统电量图标与百分比，由环形电量显示电量；横屏时恢复显示，方便查看电量" +
+            "（启用时请保持系统电量图标为显示状态）",
     )
 
     val COLOROS_AUTO_HIDE_BATTERY_ICON = HideFeature(

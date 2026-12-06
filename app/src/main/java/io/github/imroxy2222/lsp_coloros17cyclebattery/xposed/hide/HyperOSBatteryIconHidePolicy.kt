@@ -1,5 +1,6 @@
 package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.hide
 
+import android.content.res.Configuration
 import android.util.Log
 import android.view.View
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect
@@ -8,14 +9,16 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * HyperOS 电量图标隐藏。
+ * HyperOS 电量图标自动隐藏。
  *
  * 状态栏 / 锁屏状态栏的电量区域来自 `system_icons` 布局：
  *  - `MiuiStatusBatteryContainer` 内的 `MiuiBatteryMeterView` 承载电量图标与百分比；
  *  - 细条电量样式（battery style = 2）改由同级的 `BatteryIndicator` 显示。
  *
- * 这里在构造时登记两类视图，并在可见性变化 / 电量样式刷新后按开关强制 GONE；
- * 关闭开关时恢复到宿主最近一次期望的可见性。类不存在时静默跳过。
+ * 这里在构造时登记两类视图，并在可见性变化 / 电量样式刷新后按开关与屏幕方向
+ * 决定可见性：竖屏强制 GONE，由环形电量显示电量；横屏恢复宿主期望值，
+ * 方便查看电量。关闭开关时同样恢复到宿主最近一次期望的可见性。
+ * 类不存在时静默跳过。
  */
 class HyperOSBatteryIconHidePolicy : StatusBarHidePolicy {
 
@@ -30,12 +33,13 @@ class HyperOSBatteryIconHidePolicy : StatusBarHidePolicy {
 
         /** Framework 方法名不会被 R8 重命名 */
         private const val VISIBILITY_METHOD = "onVisibilityChanged"
+        private const val CONFIG_METHOD = "onConfigurationChanged"
 
         /** BatteryIndicator 内部刷新可见性的方法名片段 */
         private const val UPDATE_HINT = "update"
     }
 
-    override val name: String = "HyperOS-HideBatteryIcon"
+    override val name: String = "HyperOS-AutoHideBatteryIcon"
 
     override val feature: HideFeature = HideFeatures.HYPEROS_BATTERY_ICON
 
@@ -134,6 +138,54 @@ class HyperOSBatteryIconHidePolicy : StatusBarHidePolicy {
                     log(Log.INFO, "hooked ${method.name}")
                 }.onFailure { log(Log.WARN, "hook ${method.name} failed", it) }
             }
+
+        // 两类视图都没有重写 View#onConfigurationChanged，旋转时在 View 层统一接管
+        hookViewConfigurationChanged(xposed)
+    }
+
+    /** 监听 Framework 的 View#onConfigurationChanged，只处理已登记的电池视图 */
+    private fun hookViewConfigurationChanged(xposed: XposedInterface) {
+        val method = runCatching {
+            View::class.java.getDeclaredMethod(
+                CONFIG_METHOD,
+                Configuration::class.java,
+            )
+        }.getOrNull() ?: run {
+            log(Log.WARN, "View#$CONFIG_METHOD not found, skip")
+            return
+        }
+
+        runCatching {
+            xposed.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(object : XposedInterface.Hooker {
+                    override fun intercept(chain: XposedInterface.Chain): Any? {
+                        val result = try {
+                            chain.proceed()
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        try {
+                            val view = chain.getThisObject() as? View
+                            val config = chain.getArg(0) as? Configuration
+                            if (view != null && config != null) {
+                                onViewConfigurationChanged(view, config)
+                            }
+                        } catch (t: Throwable) {
+                            log(Log.WARN, "apply on configuration changed failed", t)
+                        }
+                        return result
+                    }
+                })
+            log(Log.INFO, "hooked View#$CONFIG_METHOD")
+        }.onFailure { log(Log.WARN, "hook View#$CONFIG_METHOD failed", it) }
+    }
+
+    private fun onViewConfigurationChanged(view: View, config: Configuration) {
+        val entry = tracked.firstOrNull { it.ref.get() === view } ?: return
+        if (!isEnabled()) return
+        val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+        applyVisibility(view, if (landscape) entry.hostVisibility else View.GONE)
     }
 
     override fun onToggleChanged() {
@@ -146,18 +198,18 @@ class HyperOSBatteryIconHidePolicy : StatusBarHidePolicy {
                 tracked.remove(entry)
                 return@forEach
             }
-            val target = if (enabled) View.GONE else entry.hostVisibility
+            val target = if (enabled && !isLandscape(view)) View.GONE else entry.hostVisibility
             runCatching { applyVisibility(view, target) }
                 .onFailure { log(Log.WARN, "apply on toggle failed", it) }
         }
     }
 
-    /** 宿主刚更新完可见性：记录其期望值，再按开关覆盖 */
+    /** 宿主刚更新完可见性：记录其期望值，再按开关与方向覆盖 */
     private fun onHostVisibility(view: View) {
         val entry = track(view, applyNow = false)
         if (forcing.get() == true) return
         entry.hostVisibility = view.visibility
-        if (isEnabled()) {
+        if (isEnabled() && !isLandscape(view)) {
             applyVisibility(view, View.GONE)
         }
     }
@@ -181,11 +233,14 @@ class HyperOSBatteryIconHidePolicy : StatusBarHidePolicy {
         if (existing != null) return existing
         val entry = TrackedView(WeakReference(view), view.visibility)
         tracked.add(entry)
-        if (applyNow && isEnabled()) {
+        if (applyNow && isEnabled() && !isLandscape(view)) {
             applyVisibility(view, View.GONE)
         }
         return entry
     }
+
+    private fun isLandscape(view: View): Boolean =
+        view.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     private fun loadClass(hostClassLoader: ClassLoader, className: String): Class<*>? =
         runCatching { Class.forName(className, false, hostClassLoader) }.getOrNull()
