@@ -11,7 +11,7 @@
 
 - 电量环绘制在前置摄像头切孔周围（自动从系统 `DisplayCutout` 读取位置，低版本系统回退手动偏移）
 - 颜色可自定义：普通 / 充电 / 低电量 / 省电模式 / 轨道（支持色板选择与 Hex 手动输入）
-- 已适配机型（ColorOS / Flyme）根据状态栏背景明暗自动切换颜色，并提供深色背景专用配色
+- 已适配机型（ColorOS / Flyme / HyperOS）根据状态栏背景明暗自动切换颜色，并提供深色背景专用配色
 - 未充电部分绘制为灰色整圆轨道（仿 Flyme），轨道颜色可自定义（默认半透明黑，适配深浅壁纸）
 - 外观可调：环大小、水平/垂直偏移、线条粗细、低电量阈值（滑条 + 数值手动输入）
 - 所有配置即时生效（RemotePreferences 实时推送，无需重启系统界面）
@@ -32,7 +32,7 @@
 | 机型 | 系统 | 已验证功能 |
 | --- | --- | --- |
 | OnePlus PKR110 | ColorOS 17 / Android 17 | 电量环显示、流体云显示时隐藏、左侧通知中心隐藏、右侧控制中心隐藏、沉浸式全屏隐藏 |
-| Redmi Note 12 Turbo (23049RAD8C) | HyperOS 3.0 / Android 15 | 电量环显示、左侧通知中心隐藏、右侧控制中心隐藏、灵动岛隐藏、触摸正常 |
+| Redmi Note 12 Turbo (23049RAD8C) | HyperOS 3.0 / Android 15 | 电量环显示、状态栏自动变色、左侧通知中心隐藏、右侧控制中心隐藏、灵动岛隐藏、触摸正常 |
 
 > 仅在上述机型与系统版本实测。其他厂商机型可能需要在 `xposed/adapt`、
 > `xposed/colorscheme` 或 `xposed/hide` 目录下补充对应的适配实现。
@@ -211,6 +211,7 @@ app/src/main/java/io/github/imroxy2222/lsp_coloros17cyclebattery/
     │   ├── RingColorSchemes.kt                    # 按品牌选择配色方案
     │   ├── DarkIconDispatcherRingColorScheme.kt   # 状态栏明暗监听共用基类
     │   ├── ColorOSRingColorScheme.kt              # ColorOS 自动变色
+    │   ├── HyperOSRingColorScheme.kt              # HyperOS 自动变色
     │   └── FlymeRingColorScheme.kt                # Flyme 自动变色
     ├── hide/
     │   ├── StatusBarHidePolicy.kt                 # 状态栏元素隐藏扩展接口

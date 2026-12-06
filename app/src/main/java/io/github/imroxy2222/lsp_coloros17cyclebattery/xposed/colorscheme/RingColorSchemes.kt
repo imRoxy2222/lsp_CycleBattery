@@ -17,6 +17,7 @@ object RingColorSchemes {
     fun forDevice(): RingColorScheme? = when {
         BatteryConfig.isColorOSDevice() -> ColorOSRingColorScheme()
         BatteryConfig.isFlymeDevice() -> FlymeRingColorScheme()
+        BatteryConfig.isHyperOSDevice() -> HyperOSRingColorScheme()
 
         // ==== 其他机型配色适配入口 ====
         // 例：isMyBrand -> MyDeviceRingColorScheme()

@@ -124,7 +124,9 @@ object BatteryConfig {
      * 供模块 App 决定配置界面是否显示扩展颜色项，不依赖宿主 / libxposed 类。
      */
     fun isRingColorAdapted(): Boolean =
-        deviceBrand == DeviceBrand.COLOROS || deviceBrand == DeviceBrand.FLYME
+        deviceBrand == DeviceBrand.COLOROS ||
+            deviceBrand == DeviceBrand.FLYME ||
+            deviceBrand == DeviceBrand.HYPEROS
 
     /** 当前是否为 HyperOS（小米系）设备 */
     fun isHyperOSDevice(): Boolean = deviceBrand == DeviceBrand.HYPEROS
@@ -156,6 +158,7 @@ object BatteryConfig {
         isHyperOSDevice() -> listOf(
             AdaptFeatures.HYPEROS_SHADE,
             AdaptFeatures.HYPEROS_ISLAND,
+            AdaptFeatures.HYPEROS_COLOR,
         )
 
         isFlymeDevice() -> listOf(
@@ -281,6 +284,11 @@ object AdaptFeatures {
     val HYPEROS_ISLAND = AdaptFeature(
         title = "灵动岛自动隐藏",
         summary = "焦点通知 / 媒体岛显示时，电量环自动隐藏让位",
+    )
+
+    val HYPEROS_COLOR = AdaptFeature(
+        title = "状态栏自动变色",
+        summary = "根据状态栏背景明暗自动切换颜色，并支持深色背景与省电模式配色",
     )
 
     val FLYME_COLOR = AdaptFeature(
