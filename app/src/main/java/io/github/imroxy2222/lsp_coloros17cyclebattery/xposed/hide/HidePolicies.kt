@@ -17,6 +17,7 @@ object HidePolicies {
 
         BatteryConfig.isColorOSDevice() -> listOf(
             ColorOSChargingIconHidePolicy(),
+            ColorOSBatteryIconAutoHidePolicy(),
         )
 
         // ==== 其他机型隐藏适配入口 ====

@@ -36,8 +36,18 @@ object HideFeatures {
         summary = "隐藏状态栏右侧的系统电量图标与百分比（电量环已显示电量）",
     )
 
+    val COLOROS_AUTO_HIDE_BATTERY_ICON = HideFeature(
+        key = BatteryConfig.KEY_HIDE_BATTERY_ICON,
+        title = "自动隐藏电池图标",
+        summary = "竖屏时隐藏系统电池图标，由环形电量显示电量；横屏时恢复电池图标，方便查看电量" +
+            "（启用时请保持系统电池图标为显示状态）",
+    )
+
     private val hyperOsFeatures = listOf(HYPEROS_BATTERY_ICON)
-    private val colorOsFeatures = listOf(COLOROS_CHARGING_ICON)
+    private val colorOsFeatures = listOf(
+        COLOROS_CHARGING_ICON,
+        COLOROS_AUTO_HIDE_BATTERY_ICON,
+    )
 
     /** 当前机型可用的隐藏功能；未适配机型返回空列表 */
     fun forDevice(): List<HideFeature> = when {
