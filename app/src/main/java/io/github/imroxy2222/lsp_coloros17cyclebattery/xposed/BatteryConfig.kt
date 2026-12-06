@@ -30,6 +30,9 @@ object BatteryConfig {
     /** 隐藏充电闪电图标（ColorOS 状态栏右侧） */
     const val KEY_HIDE_CHARGING_ICON = "hide_charging_icon"
 
+    /** 隐藏电量图标（HyperOS 状态栏右侧） */
+    const val KEY_HIDE_BATTERY_ICON = "hide_battery_icon"
+
     /**
      * 重启 SystemUI 的一次性触发键。
      * 模块 App 写入新值后，SystemUI 侧的 Hook 监听变化并结束自身进程，
@@ -64,6 +67,7 @@ object BatteryConfig {
     const val DEFAULT_LOW_LEVEL = 30
 
     const val DEFAULT_HIDE_CHARGING_ICON = false
+    const val DEFAULT_HIDE_BATTERY_ICON = false
 
     /** ColorOS 系厂商 */
     private val COLOROS_BRANDS = setOf("oppo", "oneplus", "realme", "oplus")
@@ -179,6 +183,7 @@ object BatteryConfig {
         val colorTrackDark: Int = DEFAULT_COLOR_TRACK_DARK,
         val lowLevelThreshold: Int = DEFAULT_LOW_LEVEL,
         val hideChargingIcon: Boolean = DEFAULT_HIDE_CHARGING_ICON,
+        val hideBatteryIcon: Boolean = DEFAULT_HIDE_BATTERY_ICON,
     )
 
     fun defaults(): Cfg = Cfg()
@@ -200,17 +205,20 @@ object BatteryConfig {
         lowLevelThreshold = prefs.getInt(KEY_LOW_LEVEL, DEFAULT_LOW_LEVEL)
             .coerceIn(LOW_LEVEL_MIN, LOW_LEVEL_MAX),
         hideChargingIcon = prefs.getBoolean(KEY_HIDE_CHARGING_ICON, DEFAULT_HIDE_CHARGING_ICON),
+        hideBatteryIcon = prefs.getBoolean(KEY_HIDE_BATTERY_ICON, DEFAULT_HIDE_BATTERY_ICON),
     )
 
     /** 读取某个隐藏功能开关；未识别的键返回 false */
     fun isHideEnabled(cfg: Cfg, key: String): Boolean = when (key) {
         KEY_HIDE_CHARGING_ICON -> cfg.hideChargingIcon
+        KEY_HIDE_BATTERY_ICON -> cfg.hideBatteryIcon
         else -> false
     }
 
     /** 返回把某个隐藏功能开关设为 enabled 后的配置；未识别的键原样返回 */
     fun withHideEnabled(cfg: Cfg, key: String, enabled: Boolean): Cfg = when (key) {
         KEY_HIDE_CHARGING_ICON -> cfg.copy(hideChargingIcon = enabled)
+        KEY_HIDE_BATTERY_ICON -> cfg.copy(hideBatteryIcon = enabled)
         else -> cfg
     }
 }

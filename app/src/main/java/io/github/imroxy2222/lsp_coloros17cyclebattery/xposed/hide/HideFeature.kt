@@ -30,8 +30,15 @@ object HideFeatures {
         summary = "充电时不再显示状态栏右侧的闪电标志（与电量环信息重复）",
     )
 
+    val HYPEROS_BATTERY_ICON = HideFeature(
+        key = BatteryConfig.KEY_HIDE_BATTERY_ICON,
+        title = "隐藏电量图标",
+        summary = "隐藏状态栏右侧的系统电量图标与百分比（电量环已显示电量）",
+    )
+
     /** 当前机型可用的隐藏功能；未适配机型返回空列表 */
     fun forDevice(): List<HideFeature> = when {
+        BatteryConfig.isHyperOSDevice() -> listOf(HYPEROS_BATTERY_ICON)
         BatteryConfig.isColorOSDevice() -> listOf(COLOROS_CHARGING_ICON)
         else -> emptyList()
     }

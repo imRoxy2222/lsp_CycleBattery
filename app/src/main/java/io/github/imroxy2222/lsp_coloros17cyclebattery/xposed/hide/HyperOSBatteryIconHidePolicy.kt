@@ -1,0 +1,195 @@
+package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.hide
+
+import android.util.Log
+import android.view.View
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect
+import io.github.libxposed.api.XposedInterface
+import java.lang.ref.WeakReference
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * HyperOS 电量图标隐藏。
+ *
+ * 状态栏 / 锁屏状态栏的电量区域来自 `system_icons` 布局：
+ *  - `MiuiStatusBatteryContainer` 内的 `MiuiBatteryMeterView` 承载电量图标与百分比；
+ *  - 细条电量样式（battery style = 2）改由同级的 `BatteryIndicator` 显示。
+ *
+ * 这里在构造时登记两类视图，并在可见性变化 / 电量样式刷新后按开关强制 GONE；
+ * 关闭开关时恢复到宿主最近一次期望的可见性。类不存在时静默跳过。
+ */
+class HyperOSBatteryIconHidePolicy : StatusBarHidePolicy {
+
+    companion object {
+        private const val TAG = "CycleBattery"
+
+        private const val BATTERY_VIEW_CLASS =
+            "com.android.systemui.statusbar.views.MiuiBatteryMeterView"
+
+        private const val INDICATOR_CLASS =
+            "com.android.systemui.statusbar.views.BatteryIndicator"
+
+        /** Framework 方法名不会被 R8 重命名 */
+        private const val VISIBILITY_METHOD = "onVisibilityChanged"
+
+        /** BatteryIndicator 内部刷新可见性的方法名片段 */
+        private const val UPDATE_HINT = "update"
+    }
+
+    override val name: String = "HyperOS-HideBatteryIcon"
+
+    override val feature: HideFeature = HideFeatures.HYPEROS_BATTERY_ICON
+
+    private var isEnabled: (() -> Boolean)? = null
+
+    private var attached: Boolean = false
+
+    /** 已登记的视图（弱引用，避免影响 SystemUI 回收）及宿主最近一次期望的可见性 */
+    private class TrackedView(
+        val ref: WeakReference<View>,
+        @Volatile var hostVisibility: Int,
+    )
+
+    private val tracked = CopyOnWriteArrayList<TrackedView>()
+
+    /** 正在由本策略改写可见性，用于忽略自身触发的 onVisibilityChanged 回调 */
+    private val forcing = ThreadLocal.withInitial { false }
+
+    override fun attach(
+        xposed: XposedInterface,
+        hostClassLoader: ClassLoader,
+        isEnabled: () -> Boolean,
+    ) {
+        if (attached) return
+        attached = true
+        this.isEnabled = isEnabled
+
+        val batteryCls = loadClass(hostClassLoader, BATTERY_VIEW_CLASS)
+        val indicatorCls = loadClass(hostClassLoader, INDICATOR_CLASS)
+        if (batteryCls == null && indicatorCls == null) {
+            log(Log.WARN, "battery views not found, skip")
+            return
+        }
+
+        // 构造完成即登记：新实例在首次显示前就被隐藏
+        listOfNotNull(batteryCls, indicatorCls).forEach { cls ->
+            runCatching {
+                PolicyReflect.hookConstructors(xposed, hostClassLoader, cls.name, TAG) { instance ->
+                    (instance as? View)?.let(::track)
+                }
+            }.onFailure { log(Log.WARN, "hook ${cls.name} constructors failed", it) }
+        }
+
+        // 电量容器根视图的可见性（状态栏 / 锁屏切换、极简模式、灵动岛等）
+        batteryCls?.declaredMethods
+            ?.firstOrNull { it.name == VISIBILITY_METHOD && it.parameterTypes.size == 2 }
+            ?.let { method ->
+                runCatching {
+                    xposed.hook(method)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(object : XposedInterface.Hooker {
+                            override fun intercept(chain: XposedInterface.Chain): Any? {
+                                val result = try {
+                                    chain.proceed()
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                                try {
+                                    (chain.getThisObject() as? View)?.let(::onHostVisibility)
+                                } catch (t: Throwable) {
+                                    log(Log.WARN, "apply battery visibility failed", t)
+                                }
+                                return result
+                            }
+                        })
+                    log(Log.INFO, "hooked ${method.name}")
+                }.onFailure { log(Log.WARN, "hook ${method.name} failed", it) }
+            }
+
+        // 细条电量图标由内部刷新方法统一控制可见性
+        indicatorCls?.declaredMethods
+            ?.filter { method ->
+                method.parameterTypes.isEmpty() &&
+                    method.returnType == Void.TYPE &&
+                    method.name.contains(UPDATE_HINT, ignoreCase = true)
+            }
+            ?.forEach { method ->
+                runCatching {
+                    xposed.hook(method)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(object : XposedInterface.Hooker {
+                            override fun intercept(chain: XposedInterface.Chain): Any? {
+                                val result = try {
+                                    chain.proceed()
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                                try {
+                                    (chain.getThisObject() as? View)?.let(::onHostVisibility)
+                                } catch (t: Throwable) {
+                                    log(Log.WARN, "apply indicator visibility failed", t)
+                                }
+                                return result
+                            }
+                        })
+                    log(Log.INFO, "hooked ${method.name}")
+                }.onFailure { log(Log.WARN, "hook ${method.name} failed", it) }
+            }
+    }
+
+    override fun onToggleChanged() {
+        val enabled = isEnabled?.invoke() == true
+        log(Log.INFO, "onToggleChanged: enabled=$enabled")
+        // CopyOnWriteArrayList 的迭代器不支持 remove，用快照遍历 + 显式移除
+        tracked.toList().forEach { entry ->
+            val view = entry.ref.get()
+            if (view == null) {
+                tracked.remove(entry)
+                return@forEach
+            }
+            val target = if (enabled) View.GONE else entry.hostVisibility
+            runCatching { applyVisibility(view, target) }
+                .onFailure { log(Log.WARN, "apply on toggle failed", it) }
+        }
+    }
+
+    /** 宿主刚更新完可见性：记录其期望值，再按开关覆盖 */
+    private fun onHostVisibility(view: View) {
+        val entry = track(view, applyNow = false)
+        if (forcing.get() == true) return
+        entry.hostVisibility = view.visibility
+        if (isEnabled?.invoke() == true) {
+            applyVisibility(view, View.GONE)
+        }
+    }
+
+    private fun applyVisibility(view: View, target: Int) {
+        if (view.visibility == target) return
+        forcing.set(true)
+        try {
+            view.visibility = target
+        } finally {
+            forcing.set(false)
+        }
+        log(
+            Log.DEBUG,
+            "battery view visibility -> $target (${view.javaClass.simpleName})",
+        )
+    }
+
+    private fun track(view: View, applyNow: Boolean = true): TrackedView {
+        val existing = tracked.firstOrNull { it.ref.get() === view }
+        if (existing != null) return existing
+        val entry = TrackedView(WeakReference(view), view.visibility)
+        tracked.add(entry)
+        if (applyNow && isEnabled?.invoke() == true) {
+            applyVisibility(view, View.GONE)
+        }
+        return entry
+    }
+
+    private fun loadClass(hostClassLoader: ClassLoader, className: String): Class<*>? =
+        runCatching { Class.forName(className, false, hostClassLoader) }.getOrNull()
+
+    private fun log(priority: Int, message: String, t: Throwable? = null) =
+        PolicyReflect.log(TAG, priority, "$name: $message", t)
+}

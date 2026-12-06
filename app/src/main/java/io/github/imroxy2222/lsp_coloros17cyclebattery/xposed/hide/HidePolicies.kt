@@ -11,6 +11,10 @@ import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.BatteryConfig
 object HidePolicies {
 
     fun forDevice(): List<StatusBarHidePolicy> = when {
+        BatteryConfig.isHyperOSDevice() -> listOf(
+            HyperOSBatteryIconHidePolicy(),
+        )
+
         BatteryConfig.isColorOSDevice() -> listOf(
             ColorOSChargingIconHidePolicy(),
         )
