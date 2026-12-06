@@ -4,43 +4,38 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderState
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -51,20 +46,56 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.github.imroxy2222.lsp_coloros17cyclebattery.ui.theme.ColorOS17CycleBatteryTheme
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.BatteryConfig
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import java.util.Locale
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.Slider
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Error1
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -132,188 +163,161 @@ fun SettingsScreen() {
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = "ColorOS 17 环形电量",
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold,
-        )
+    val context = LocalContext.current
+    var launcherHidden by remember { mutableStateOf(isLauncherHidden(context)) }
+    var showResetColors by remember { mutableStateOf(false) }
+    // 仅配色适配机型（如 ColorOS）提供 深色背景 / 省电模式 扩展颜色
+    val colorAdapted = remember { BatteryConfig.isRingColorAdapted() }
 
-        if (!serviceBound) {
-            StatusCard(
-                title = "未连接到 Xposed 服务",
-                detail = "请在 LSPosed 中启用本模块（作用域已静态锁定为系统界面），然后重启\"系统界面\"应用即可生效，无需重启手机。",
-                error = true,
-            )
-        } else {
-            StatusCard(
-                title = "已连接 Xposed 服务",
-                detail = "作用域已静态锁定为 com.android.systemui（SystemUI），无需手动勾选。",
-                error = false,
-            )
-        }
-        // ---------------- 开关 ----------------
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("启用摄像头电量环", modifier = Modifier.weight(1f), fontSize = 16.sp)
-                Switch(
-                    checked = cfg.enabled,
-                    onCheckedChange = { v ->
-                        cfg = cfg.copy(enabled = v)
-                        commit { it.putBoolean(BatteryConfig.KEY_ENABLED, v) }
-                    },
-                )
-            }
-        }
-        StatusCard(
-            title = "隐藏原电池图标",
-            detail = "请在系统设置（或 ColorOS 的状态栏设置）中隐藏电池图标，隐藏后 WiFi、信号等图标会自动补位。本模块不改动系统图标，只负责在摄像头周围绘制电量环。",
-            error = false,
+    fun resetColors() {
+        val defaults = BatteryConfig.defaults()
+        cfg = cfg.copy(
+            colorNormal = defaults.colorNormal,
+            colorNormalDark = defaults.colorNormalDark,
+            colorCharging = defaults.colorCharging,
+            colorLow = defaults.colorLow,
+            colorPowerSave = defaults.colorPowerSave,
+            colorTrack = defaults.colorTrack,
+            colorTrackDark = defaults.colorTrackDark,
         )
+        commit { editor ->
+            editor.putInt(BatteryConfig.KEY_COLOR_NORMAL, defaults.colorNormal)
+            editor.putInt(BatteryConfig.KEY_COLOR_NORMAL_DARK, defaults.colorNormalDark)
+            editor.putInt(BatteryConfig.KEY_COLOR_CHARGING, defaults.colorCharging)
+            editor.putInt(BatteryConfig.KEY_COLOR_LOW, defaults.colorLow)
+            editor.putInt(BatteryConfig.KEY_COLOR_POWER_SAVE, defaults.colorPowerSave)
+            editor.putInt(BatteryConfig.KEY_COLOR_TRACK, defaults.colorTrack)
+            editor.putInt(BatteryConfig.KEY_COLOR_TRACK_DARK, defaults.colorTrackDark)
+        }
+    }
 
-        // ---------------- 隐藏桌面图标 ----------------
-        val context = LocalContext.current
-        var launcherHidden by remember { mutableStateOf(isLauncherHidden(context)) }
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
+    Scaffold(
+        topBar = {
+            SmallTopAppBar(
+                title = "安卓通用环形电量",
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Column(
+                modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("隐藏桌面图标", fontSize = 16.sp)
-                    Text(
-                        "隐藏后仅可从 LSPosed 管理器的\"启动\"按钮进入本页面",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                ConnectionCard(serviceBound)
+
+                SectionTitle("功能开关")
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    SwitchPreference(
+                        checked = cfg.enabled,
+                        onCheckedChange = { v ->
+                            cfg = cfg.copy(enabled = v)
+                            commit { it.putBoolean(BatteryConfig.KEY_ENABLED, v) }
+                        },
+                        title = "启用模块",
+                        summary = "在摄像头开孔周围绘制电量环",
+                    )
+                    RowDivider()
+                    SwitchPreference(
+                        checked = launcherHidden,
+                        onCheckedChange = { v ->
+                            setLauncherHidden(context, v)
+                            launcherHidden = v
+                        },
+                        title = "隐藏桌面图标",
+                        summary = "隐藏后仅可从 LSPosed 管理器的“启动”按钮进入",
                     )
                 }
-                Switch(
-                    checked = launcherHidden,
-                    onCheckedChange = { v ->
-                        setLauncherHidden(context, v)
-                        launcherHidden = v
-                    },
-                )
-            }
-        }
 
-        // ---------------- 大小 / 位置 / 线宽 ----------------
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text("外观（圆心 = 摄像头切孔中心）", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                SliderRow(
-                    label = "环外径",
-                    value = cfg.sizeDp,
-                    range = BatteryConfig.SIZE_MIN_DP..BatteryConfig.SIZE_MAX_DP,
-                    decimals = 0,
-                    unit = "dp",
-                ) { v ->
-                    cfg = cfg.copy(sizeDp = v)
-                    commit { it.putFloat(BatteryConfig.KEY_SIZE_DP, v) }
-                }
-                SliderRow(
-                    label = "水平偏移（右为正）",
-                    value = cfg.offsetXDp,
-                    range = BatteryConfig.OFFSET_MIN_DP..BatteryConfig.OFFSET_MAX_DP,
-                    decimals = 1,
-                    unit = "dp",
-                ) { v ->
-                    cfg = cfg.copy(offsetXDp = v)
-                    commit { it.putFloat(BatteryConfig.KEY_OFFSET_X_DP, v) }
-                }
-                SliderRow(
-                    label = "垂直偏移（下为正）",
-                    value = cfg.offsetYDp,
-                    range = BatteryConfig.OFFSET_MIN_DP..BatteryConfig.OFFSET_MAX_DP,
-                    decimals = 1,
-                    unit = "dp",
-                ) { v ->
-                    cfg = cfg.copy(offsetYDp = v)
-                    commit { it.putFloat(BatteryConfig.KEY_OFFSET_Y_DP, v) }
-                }
-                SliderRow(
-                    label = "线条粗细",
-                    value = cfg.strokeWidthDp,
-                    range = BatteryConfig.STROKE_MIN_DP..BatteryConfig.STROKE_MAX_DP,
-                    decimals = 1,
-                    unit = "dp",
-                ) { v ->
-                    cfg = cfg.copy(strokeWidthDp = v)
-                    commit { it.putFloat(BatteryConfig.KEY_STROKE_DP, v) }
-                }
-                SliderRow(
-                    label = "低电量阈值",
-                    value = cfg.lowLevelThreshold.toFloat(),
-                    range = BatteryConfig.LOW_LEVEL_MIN.toFloat()..BatteryConfig.LOW_LEVEL_MAX.toFloat(),
-                    decimals = 0,
-                    unit = "%",
-                ) { v ->
-                    val i = v.roundToInt()
-                    cfg = cfg.copy(lowLevelThreshold = i)
-                    commit { it.putInt(BatteryConfig.KEY_LOW_LEVEL, i) }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-        }
-
-        // ---------------- 状态颜色 ----------------
-        // 仅配色适配机型（如 ColorOS）提供 深色背景 / 省电模式 扩展颜色
-        val colorAdapted = remember { BatteryConfig.isRingColorAdapted() }
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text("状态颜色", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                ColorRow(
-                    label = if (colorAdapted) "普通状态·浅色背景" else "普通状态",
-                    current = cfg.colorNormal,
-                ) { c ->
-                    cfg = cfg.copy(colorNormal = c)
-                    commit { it.putInt(BatteryConfig.KEY_COLOR_NORMAL, c) }
-                }
-                if (colorAdapted) {
-                    ColorRow(
-                        label = "普通状态·深色背景",
-                        current = cfg.colorNormalDark,
-                    ) { c ->
-                        cfg = cfg.copy(colorNormalDark = c)
-                        commit { it.putInt(BatteryConfig.KEY_COLOR_NORMAL_DARK, c) }
+                SectionTitle("外观")
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    SliderRow(
+                        label = "环外径",
+                        value = cfg.sizeDp,
+                        range = BatteryConfig.SIZE_MIN_DP..BatteryConfig.SIZE_MAX_DP,
+                        decimals = 0,
+                        unit = "dp",
+                    ) { v ->
+                        cfg = cfg.copy(sizeDp = v)
+                        commit { it.putFloat(BatteryConfig.KEY_SIZE_DP, v) }
+                    }
+                    RowDivider()
+                    SliderRow(
+                        label = "水平偏移（右为正）",
+                        value = cfg.offsetXDp,
+                        range = BatteryConfig.OFFSET_MIN_DP..BatteryConfig.OFFSET_MAX_DP,
+                        decimals = 1,
+                        unit = "dp",
+                    ) { v ->
+                        cfg = cfg.copy(offsetXDp = v)
+                        commit { it.putFloat(BatteryConfig.KEY_OFFSET_X_DP, v) }
+                    }
+                    RowDivider()
+                    SliderRow(
+                        label = "垂直偏移（下为正）",
+                        value = cfg.offsetYDp,
+                        range = BatteryConfig.OFFSET_MIN_DP..BatteryConfig.OFFSET_MAX_DP,
+                        decimals = 1,
+                        unit = "dp",
+                    ) { v ->
+                        cfg = cfg.copy(offsetYDp = v)
+                        commit { it.putFloat(BatteryConfig.KEY_OFFSET_Y_DP, v) }
+                    }
+                    RowDivider()
+                    SliderRow(
+                        label = "线条粗细",
+                        value = cfg.strokeWidthDp,
+                        range = BatteryConfig.STROKE_MIN_DP..BatteryConfig.STROKE_MAX_DP,
+                        decimals = 1,
+                        unit = "dp",
+                    ) { v ->
+                        cfg = cfg.copy(strokeWidthDp = v)
+                        commit { it.putFloat(BatteryConfig.KEY_STROKE_DP, v) }
+                    }
+                    RowDivider()
+                    SliderRow(
+                        label = "低电量阈值",
+                        value = cfg.lowLevelThreshold.toFloat(),
+                        range = BatteryConfig.LOW_LEVEL_MIN.toFloat()..BatteryConfig.LOW_LEVEL_MAX.toFloat(),
+                        decimals = 0,
+                        unit = "%",
+                    ) { v ->
+                        val i = v.roundToInt()
+                        cfg = cfg.copy(lowLevelThreshold = i)
+                        commit { it.putInt(BatteryConfig.KEY_LOW_LEVEL, i) }
                     }
                 }
-                ColorRow(
-                    label = "充电状态",
-                    current = cfg.colorCharging,
-                ) { c ->
-                    cfg = cfg.copy(colorCharging = c)
-                    commit { it.putInt(BatteryConfig.KEY_COLOR_CHARGING, c) }
-                }
-                ColorRow(
-                    label = "低电量状态",
-                    current = cfg.colorLow,
-                ) { c ->
-                    cfg = cfg.copy(colorLow = c)
-                    commit { it.putInt(BatteryConfig.KEY_COLOR_LOW, c) }
-                }
-                if (colorAdapted) {
+
+                SectionTitle("状态颜色 · 基础（浅色背景/默认状态）")
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    ColorRow(
+                        label = "普通状态",
+                        current = cfg.colorNormal,
+                    ) { c ->
+                        cfg = cfg.copy(colorNormal = c)
+                        commit { it.putInt(BatteryConfig.KEY_COLOR_NORMAL, c) }
+                    }
+                    RowDivider()
+                    ColorRow(
+                        label = "充电状态",
+                        current = cfg.colorCharging,
+                    ) { c ->
+                        cfg = cfg.copy(colorCharging = c)
+                        commit { it.putInt(BatteryConfig.KEY_COLOR_CHARGING, c) }
+                    }
+                    RowDivider()
+                    ColorRow(
+                        label = "低电量状态",
+                        current = cfg.colorLow,
+                    ) { c ->
+                        cfg = cfg.copy(colorLow = c)
+                        commit { it.putInt(BatteryConfig.KEY_COLOR_LOW, c) }
+                    }
+                    RowDivider()
                     ColorRow(
                         label = "省电模式（未充电）",
                         current = cfg.colorPowerSave,
@@ -321,31 +325,170 @@ fun SettingsScreen() {
                         cfg = cfg.copy(colorPowerSave = c)
                         commit { it.putInt(BatteryConfig.KEY_COLOR_POWER_SAVE, c) }
                     }
-                }
-                ColorRow(
-                    label = if (colorAdapted) "轨道·浅色背景（未充电部分）" else "轨道（未充电部分）",
-                    current = cfg.colorTrack,
-                ) { c ->
-                    cfg = cfg.copy(colorTrack = c)
-                    commit { it.putInt(BatteryConfig.KEY_COLOR_TRACK, c) }
-                }
-                if (colorAdapted) {
+                    RowDivider()
                     ColorRow(
-                        label = "轨道·深色背景",
-                        current = cfg.colorTrackDark,
+                        label = "轨道（无电部分）",
+                        current = cfg.colorTrack,
                     ) { c ->
-                        cfg = cfg.copy(colorTrackDark = c)
-                        commit { it.putInt(BatteryConfig.KEY_COLOR_TRACK_DARK, c) }
+                        cfg = cfg.copy(colorTrack = c)
+                        commit { it.putInt(BatteryConfig.KEY_COLOR_TRACK, c) }
                     }
+                }
+
+                if (colorAdapted) {
+                    SectionTitle("状态颜色 · 高级（深色）")
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        ColorRow(
+                            label = "普通状态（深色背景）",
+                            current = cfg.colorNormalDark,
+                        ) { c ->
+                            cfg = cfg.copy(colorNormalDark = c)
+                            commit { it.putInt(BatteryConfig.KEY_COLOR_NORMAL_DARK, c) }
+                        }
+                        RowDivider()
+                        ColorRow(
+                            label = "轨道（深色背景）",
+                            current = cfg.colorTrackDark,
+                        ) { c ->
+                            cfg = cfg.copy(colorTrackDark = c)
+                            commit { it.putInt(BatteryConfig.KEY_COLOR_TRACK_DARK, c) }
+                        }
+                    }
+                }
+
+                TextButton(
+                    text = "默认颜色",
+                    onClick = { showResetColors = true },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                SectionTitle("使用提示")
+                TipCard(
+                    title = "隐藏原电池图标",
+                    detail = "请在系统设置（或 ColorOS 状态栏设置）中隐藏电池图标，隐藏后 WiFi、信号等图标会自动补位。本模块只在摄像头周围绘制电量环，不改动系统图标。",
+                )
+                TipCard(
+                    title = "高级（深色）",
+                    detail = "高级（深色）需单独适配，能看见就是适配了，没效果就是适配失效了。",
+                )
+                TipCard(
+                    title = "颜色 HEX 值",
+                    detail = "取色器的 HEX 输入框支持 #xxxxxx（如 #088BFF）；如需透明度，也可以使用 #xxxxxxxx 的 8 位写法（如 #80088BFF，前两位 80 为透明度，00 全透明、FF 不透明）。",
+                )
+                TipCard(
+                    title = "实时生效",
+                    detail = "所有参数（大小 / 位置 / 粗细 / 颜色）均即时生效，无需重启系统界面；电量与充电状态由系统电池广播驱动。电量环不响应触摸，不影响正常操作。",
+                )
+            }
+            Spacer(modifier = Modifier.height(28.dp))
+        }
+    }
+
+    if (showResetColors) {
+        ConfirmDialog(
+            title = "默认颜色",
+            message = "确定将所有状态颜色恢复为默认值吗？",
+            onDismiss = { showResetColors = false },
+            onConfirm = {
+                resetColors()
+                showResetColors = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    SmallTitle(
+        text = text,
+        insideMargin = PaddingValues(start = 4.dp, top = 12.dp, bottom = 2.dp),
+    )
+}
+
+@Composable
+private fun RowDivider() {
+    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+}
+
+@Composable
+private fun ConnectionCard(serviceBound: Boolean) {
+    val container = if (serviceBound) {
+        MiuixTheme.colorScheme.tertiaryContainer
+    } else {
+        MiuixTheme.colorScheme.errorContainer
+    }
+    val content = if (serviceBound) {
+        MiuixTheme.colorScheme.onTertiaryContainer
+    } else {
+        MiuixTheme.colorScheme.onErrorContainer
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.defaultColors(color = container, contentColor = content),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = rememberSymbolPainter(
+                    if (serviceBound) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Error1,
+                    defaultSize = 22.dp,
+                ),
+                contentDescription = null,
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (serviceBound) "已连接 Xposed 服务" else "未连接到 Xposed 服务",
+                    style = MiuixTheme.textStyles.headline1,
+                    fontWeight = FontWeight.Medium,
+                )
+                if (!serviceBound) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "请在 LSPosed 中启用本模块，然后重启“系统界面”即可生效，无需重启手机。",
+                        style = MiuixTheme.textStyles.footnote1,
+                        lineHeight = 18.sp,
+                    )
                 }
             }
         }
+    }
+}
 
-        StatusCard(
-            title = "提示",
-            detail = "所有参数（大小/位置/粗细/颜色）均即时生效，无需重启系统界面。电量与充电状态由系统电池广播驱动。电量环不响应触摸，不影响任何应用的正常操作。",
-            error = false,
-        )
+@Composable
+private fun TipCard(title: String, detail: String) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(
+                painter = rememberSymbolPainter(MiuixIcons.Symbol.Info, defaultSize = 20.dp),
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.primary,
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MiuixTheme.textStyles.headline1,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = detail,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onBackgroundVariant,
+                    lineHeight = 20.sp,
+                )
+            }
+        }
     }
 }
 
@@ -361,61 +504,371 @@ private fun SliderRow(
     val focusManager = LocalFocusManager.current
     // 拖动期间使用本地值，松手才写入，避免频繁 IPC
     var local by remember(value) { mutableStateOf(value) }
-    var text by remember(value) { mutableStateOf(formatNum(value, decimals)) }
-    // SliderState 由滑条自身维护拖动过程；外部值变化（输入框/配置同步）时再校准
-    val sliderState = remember { SliderState(local, 0, range) }
-    LaunchedEffect(local) {
-        if (sliderState.value != local) sliderState.value = local
+    val textState = rememberTextFieldState(formatNum(value, decimals))
+
+    // 外部配置发生变化（例如系统界面侧同步）时刷新本地显示
+    LaunchedEffect(value) {
+        if (value != local) {
+            local = value
+            textState.setTextAndPlaceCursorAtEnd(formatNum(value, decimals))
+        }
     }
 
     fun commitText() {
-        val parsed = text.toFloatOrNull()?.coerceIn(range.start, range.endInclusive)
+        val parsed = textState.text.toString().toFloatOrNull()?.coerceIn(range.start, range.endInclusive)
         if (parsed != null) {
             local = parsed
             onCommit(parsed)
         }
-        text = formatNum(local, decimals)
+        textState.setTextAndPlaceCursorAtEnd(formatNum(local, decimals))
         focusManager.clearFocus()
     }
 
-    Column {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(label, fontSize = 14.sp)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { input ->
-                        // 仅允许数字、小数点、负号
-                        if (input.matches(NUMBER_INPUT)) {
-                            text = input
-                        }
-                    },
-                    modifier = Modifier.width(96.dp),
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodySmall,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Decimal,
-                        imeAction = ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { commitText() }),
-                    trailingIcon = { Text(unit, fontSize = 11.sp) },
+    BasicComponent(
+        title = label,
+        insideMargin = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+        endActions = {
+            TextField(
+                state = textState,
+                modifier = Modifier.width(88.dp),
+                insideMargin = DpSize(12.dp, 8.dp),
+                cornerRadius = 12.dp,
+                textStyle = MiuixTheme.textStyles.body2.copy(
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Start,
+                ),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done,
+                ),
+                onKeyboardAction = { commitText() },
+                lineLimits = TextFieldLineLimits.SingleLine,
+                trailingIcon = {
+                    Text(
+                        text = unit,
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                    )
+                },
+            )
+        },
+        bottomAction = {
+            Slider(
+                value = local,
+                onValueChange = {
+                    local = it
+                    textState.setTextAndPlaceCursorAtEnd(formatNum(it, decimals))
+                },
+                onValueChangeFinished = { onCommit(local) },
+                valueRange = range,
+            )
+        },
+    )
+}
+
+@Composable
+private fun ColorRow(label: String, current: Int, onPick: (Int) -> Unit) {
+    var showPicker by remember { mutableStateOf(false) }
+
+    BasicComponent(
+        title = label,
+        onClick = { showPicker = true },
+        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        startAction = {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color(current))
+                    .border(1.dp, MiuixTheme.colorScheme.outline, CircleShape),
+            )
+        },
+        endActions = {
+            Box(
+                modifier = Modifier
+                    .width(118.dp)
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MiuixTheme.colorScheme.secondaryContainer)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Text(
+                    text = formatHex(current),
+                    style = MiuixTheme.textStyles.footnote1,
+                    fontFamily = FontFamily.Monospace,
+                    textAlign = TextAlign.End,
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(formatNum(local, decimals), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
+        },
+    )
+
+    if (showPicker) {
+        ColorPickerDialog(
+            initialColor = current,
+            onDismiss = { showPicker = false },
+            onConfirm = { color ->
+                onPick(color)
+                showPicker = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun ColorPickerDialog(
+    initialColor: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    val original = remember { Color(initialColor) }
+    var selected by remember { mutableStateOf(original) }
+    val outline = MiuixTheme.colorScheme.outline
+    val focusManager = LocalFocusManager.current
+    val hexState = rememberTextFieldState(formatHex(selected.toArgb()))
+    val hsv = remember(selected) {
+        FloatArray(3).also { AndroidColor.colorToHSV(selected.toArgb(), it) }
+    }
+
+    LaunchedEffect(selected) {
+        val formatted = formatHex(selected.toArgb())
+        if (hexState.text.toString() != formatted) {
+            hexState.setTextAndPlaceCursorAtEnd(formatted)
+        }
+    }
+
+    fun commitHex() {
+        val parsed = parseHexInput(hexState.text.toString())
+        if (parsed != null) {
+            selected = Color(parsed)
+        } else {
+            hexState.setTextAndPlaceCursorAtEnd(formatHex(selected.toArgb()))
+        }
+        focusManager.clearFocus()
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false,
+        ),
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            insideMargin = PaddingValues(0.dp),
+            cornerRadius = 24.dp,
+            colors = CardDefaults.defaultColors(
+                color = MiuixTheme.colorScheme.background,
+                contentColor = MiuixTheme.colorScheme.onBackground,
+            ),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .size(220.dp)
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val center = Offset(size.width / 2f, size.height / 2f)
+                                val radius = min(size.width, size.height) / 2f - 1.dp.toPx()
+
+                                fun pick(position: Offset) {
+                                    val dx = position.x - center.x
+                                    val dy = position.y - center.y
+                                    val saturation =
+                                        (sqrt(dx * dx + dy * dy) / radius).coerceIn(0f, 1f)
+                                    var hue = Math.toDegrees(
+                                        atan2(dy, dx).toDouble(),
+                                    ).toFloat()
+                                    if (hue < 0f) hue += 360f
+                                    selected = Color.hsv(hue, saturation, 1f)
+                                        .copy(alpha = selected.alpha)
+                                }
+
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                pick(down.position)
+                                down.consume()
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: break
+                                    if (!change.pressed) break
+                                    pick(change.position)
+                                    change.consume()
+                                }
+                            }
+                        },
+                ) {
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val radius = min(size.width, size.height) / 2f - 1.dp.toPx()
+                    drawCircle(
+                        brush = Brush.sweepGradient(HUE_COLORS, center),
+                        radius = radius,
+                        center = center,
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color.White, Color.Transparent),
+                            center = center,
+                            radius = radius,
+                        ),
+                        radius = radius,
+                        center = center,
+                    )
+                    drawCircle(
+                        color = outline,
+                        radius = radius,
+                        center = center,
+                        style = Stroke(1.dp.toPx()),
+                    )
+                    val angle = Math.toRadians(hsv[0].toDouble())
+                    val distance = hsv[1] * radius
+                    val marker = Offset(
+                        center.x + cos(angle).toFloat() * distance,
+                        center.y + sin(angle).toFloat() * distance,
+                    )
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.35f),
+                        radius = 8.dp.toPx(),
+                        center = marker,
+                        style = Stroke(3.dp.toPx()),
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = 7.dp.toPx(),
+                        center = marker,
+                        style = Stroke(2.dp.toPx()),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(selected)
+                            .border(1.dp, MiuixTheme.colorScheme.outline, CircleShape),
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    TextField(
+                        state = hexState,
+                        modifier = Modifier.weight(1f),
+                        insideMargin = DpSize(12.dp, 8.dp),
+                        cornerRadius = 12.dp,
+                        textStyle = MiuixTheme.textStyles.footnote1.copy(
+                            fontFamily = FontFamily.Monospace,
+                            textAlign = TextAlign.End,
+                        ),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            imeAction = ImeAction.Done,
+                        ),
+                        onKeyboardAction = { commitHex() },
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    TextButton(
+                        text = "取消",
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColors(
+                            color = MiuixTheme.colorScheme.secondaryContainer,
+                            textColor = MiuixTheme.colorScheme.primary,
+                        ),
+                    )
+                    Button(
+                        onClick = {
+                            val parsed = parseHexInput(hexState.text.toString())
+                                ?: selected.toArgb()
+                            onConfirm(parsed)
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                    ) {
+                        Text(text = "确定", style = MiuixTheme.textStyles.button)
+                    }
+                }
             }
         }
-        Slider(
-            state = sliderState,
-            onValueChange = {
-                local = it
-                text = formatNum(it, decimals)
-            },
-            onValueChangeFinished = { onCommit(local) },
-        )
+    }
+}
+
+@Composable
+private fun ConfirmDialog(
+    title: String,
+    message: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false,
+        ),
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            insideMargin = PaddingValues(0.dp),
+            cornerRadius = 24.dp,
+            colors = CardDefaults.defaultColors(
+                color = MiuixTheme.colorScheme.background,
+                contentColor = MiuixTheme.colorScheme.onBackground,
+            ),
+        ) {
+            Column(modifier = Modifier.padding(24.dp)) {
+                Text(
+                    text = title,
+                    style = MiuixTheme.textStyles.headline1,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = message,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onBackgroundVariant,
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    TextButton(
+                        text = "取消",
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.textButtonColors(
+                            color = MiuixTheme.colorScheme.secondaryContainer,
+                            textColor = MiuixTheme.colorScheme.primary,
+                        ),
+                    )
+                    Button(
+                        onClick = onConfirm,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                    ) {
+                        Text(text = "确定", style = MiuixTheme.textStyles.button)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -449,125 +902,25 @@ private fun formatNum(v: Float, decimals: Int): String =
 private fun formatHex(color: Int): String =
     if ((color ushr 24) == 0xFF) "#%06X".format(color and 0xFFFFFF) else "#%08X".format(color)
 
-@Composable
-private fun ColorRow(label: String, current: Int, onPick: (Int) -> Unit) {
-    val focusManager = LocalFocusManager.current
-    var hex by remember(current) { mutableStateOf(formatHex(current)) }
-    var invalid by remember { mutableStateOf(false) }
-
-    fun commitHex() {
-        val cleaned = hex.trim().removePrefix("#").removePrefix("0x").removePrefix("0X")
-        if (!cleaned.matches(HEX_INPUT)) {
-            invalid = true
-            return
-        }
-        val argb = cleaned.toLong(16)
-        // 6 位视为不透明；8 位为 AARRGGBB
-        val color = (if (cleaned.length == 6) argb or 0xFF000000L else argb).toInt()
-        onPick(color)
-        hex = formatHex(color)
-        invalid = false
-        focusManager.clearFocus()
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(Color(current))
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(label, fontSize = 14.sp)
-            }
-            OutlinedTextField(
-                value = hex,
-                onValueChange = {
-                    hex = it
-                    invalid = false
-                },
-                modifier = Modifier.width(150.dp),
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodySmall,
-                label = { Text("Hex", fontSize = 11.sp) },
-                isError = invalid,
-                supportingText = if (invalid) {
-                    { Text("格式：34C759 / #34C759 / FF34C759", fontSize = 10.sp) }
-                } else {
-                    null
-                },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Ascii,
-                    imeAction = ImeAction.Done,
-                ),
-                keyboardActions = KeyboardActions(onDone = { commitHex() }),
-            )
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            PALETTE.forEach { c ->
-                val selected = c == current
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(Color(c))
-                        .border(
-                            width = if (selected) 3.dp else 1.dp,
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            },
-                            shape = CircleShape,
-                        )
-                        .clickable { onPick(c) },
-                )
-            }
-        }
-    }
+/** 解析 #RRGGBB 或 #AARRGGBB；6 位按不透明处理 */
+private fun parseHexInput(input: String): Int? {
+    val cleaned = input.trim()
+        .removePrefix("#")
+        .removePrefix("0x")
+        .removePrefix("0X")
+    if (!cleaned.matches(HEX_INPUT)) return null
+    val value = cleaned.toLong(16)
+    return if (cleaned.length == 6) (value or 0xFF000000L).toInt() else value.toInt()
 }
-
-@Composable
-private fun StatusCard(title: String, detail: String, error: Boolean) {
-    val container = if (error) {
-        MaterialTheme.colorScheme.errorContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
-    Card(
-        colors = CardDefaults.cardColors(containerColor = container),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(detail, fontSize = 12.sp, lineHeight = 17.sp)
-        }
-    }
-}
-
-private val NUMBER_INPUT = Regex("^-?[0-9]*\\.?[0-9]*$")
 
 private val HEX_INPUT = Regex("^[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")
 
-private val PALETTE = longArrayOf(
-    0xFFFFFFFF, 0xFF000000, 0xFF9E9E9E,
-    0xFFF44336, 0xFFE91E63, 0xFF9C27B0,
-    0xFF673AB7, 0xFF3F51B5, 0xFF2196F3,
-    0xFF00BCD4, 0xFF009688, 0xFF4CAF50,
-    0xFF8BC34A, 0xFFFFC107, 0xFFFF9800,
-    0xFFFF5722, 0xFF34C759, 0xFFFF3B30,
-).map { it.toInt() }
+private val HUE_COLORS = listOf(
+    Color.Red,
+    Color.Yellow,
+    Color.Green,
+    Color.Cyan,
+    Color.Blue,
+    Color.Magenta,
+    Color.Red,
+)

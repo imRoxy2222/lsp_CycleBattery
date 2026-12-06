@@ -51,7 +51,7 @@ object BatteryConfig {
     /** 未充电部分轨道色·深色背景：半透明白（30/255），仅适配机型使用 */
     const val DEFAULT_COLOR_TRACK_DARK = 0x1EFFFFFF
 
-    const val DEFAULT_LOW_LEVEL = 10
+    const val DEFAULT_LOW_LEVEL = 30
 
     /** 已具备配色适配能力的厂商（与 xposed.colorscheme 注册表保持一致） */
     private val COLOR_SCHEME_BRANDS = setOf("oppo", "oneplus", "realme", "oplus")
@@ -67,16 +67,16 @@ object BatteryConfig {
     }
 
     /** 电量环外径上下限（dp，圆心为摄像头切孔中心） */
-    const val SIZE_MIN_DP = 20f
-    const val SIZE_MAX_DP = 160f
+    const val SIZE_MIN_DP = 10f
+    const val SIZE_MAX_DP = 40f
 
     /** 相对摄像头切孔中心的位置偏移上下限（dp） */
-    const val OFFSET_MIN_DP = -80f
-    const val OFFSET_MAX_DP = 80f
+    const val OFFSET_MIN_DP = -120f
+    const val OFFSET_MAX_DP = 120f
 
     /** 线条粗细上下限（dp） */
     const val STROKE_MIN_DP = 1f
-    const val STROKE_MAX_DP = 10f
+    const val STROKE_MAX_DP = 5f
 
     /** 低电量阈值上下限（百分比） */
     const val LOW_LEVEL_MIN = 5
@@ -102,10 +102,11 @@ object BatteryConfig {
 
     fun read(prefs: SharedPreferences): Cfg = Cfg(
         enabled = prefs.getBoolean(KEY_ENABLED, DEFAULT_ENABLED),
-        sizeDp = prefs.getFloat(KEY_SIZE_DP, DEFAULT_SIZE_DP),
+        sizeDp = prefs.getFloat(KEY_SIZE_DP, DEFAULT_SIZE_DP).coerceIn(SIZE_MIN_DP, SIZE_MAX_DP),
         offsetXDp = prefs.getFloat(KEY_OFFSET_X_DP, DEFAULT_OFFSET_X_DP),
         offsetYDp = prefs.getFloat(KEY_OFFSET_Y_DP, DEFAULT_OFFSET_Y_DP),
-        strokeWidthDp = prefs.getFloat(KEY_STROKE_DP, DEFAULT_STROKE_DP),
+        strokeWidthDp = prefs.getFloat(KEY_STROKE_DP, DEFAULT_STROKE_DP)
+            .coerceIn(STROKE_MIN_DP, STROKE_MAX_DP),
         colorNormal = prefs.getInt(KEY_COLOR_NORMAL, DEFAULT_COLOR_NORMAL),
         colorNormalDark = prefs.getInt(KEY_COLOR_NORMAL_DARK, DEFAULT_COLOR_NORMAL_DARK),
         colorCharging = prefs.getInt(KEY_COLOR_CHARGING, DEFAULT_COLOR_CHARGING),
@@ -113,6 +114,7 @@ object BatteryConfig {
         colorPowerSave = prefs.getInt(KEY_COLOR_POWER_SAVE, DEFAULT_COLOR_POWER_SAVE),
         colorTrack = prefs.getInt(KEY_COLOR_TRACK, DEFAULT_COLOR_TRACK),
         colorTrackDark = prefs.getInt(KEY_COLOR_TRACK_DARK, DEFAULT_COLOR_TRACK_DARK),
-        lowLevelThreshold = prefs.getInt(KEY_LOW_LEVEL, DEFAULT_LOW_LEVEL),
+        lowLevelThreshold = prefs.getInt(KEY_LOW_LEVEL, DEFAULT_LOW_LEVEL)
+            .coerceIn(LOW_LEVEL_MIN, LOW_LEVEL_MAX),
     )
 }
