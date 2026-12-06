@@ -53,6 +53,9 @@ class CameraRingView(context: Context) : View(context) {
     private var colorLow = 0xFFFF3B30.toInt()
 
     @Volatile
+    private var colorTrack = 0x1F000000
+
+    @Volatile
     private var lowLevelThreshold = 20
 
     // ---- 电池状态 ----
@@ -75,6 +78,11 @@ class CameraRingView(context: Context) : View(context) {
         strokeCap = Paint.Cap.ROUND
     }
 
+    /** 未充电部分轨道：整圆绘制在进度弧下方 */
+    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+
     private val ringRect = RectF()
 
     private val batteryReceiver = object : BroadcastReceiver() {
@@ -92,6 +100,7 @@ class CameraRingView(context: Context) : View(context) {
         colorNormal: Int,
         colorCharging: Int,
         colorLow: Int,
+        colorTrack: Int,
         lowLevelThreshold: Int,
     ) {
         this.sizeDp = sizeDp
@@ -101,6 +110,7 @@ class CameraRingView(context: Context) : View(context) {
         this.colorNormal = colorNormal
         this.colorCharging = colorCharging
         this.colorLow = colorLow
+        this.colorTrack = colorTrack
         this.lowLevelThreshold = lowLevelThreshold
         postInvalidate()
     }
@@ -208,7 +218,12 @@ class CameraRingView(context: Context) : View(context) {
 
         ringRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
 
-        // 未充电部分不绘制任何轨道：进度弧以外区域 100% 透明
+        // 轨道：未充电部分绘制为灰色整圆（仿 Flyme），进度弧覆盖在上方
+        trackPaint.strokeWidth = stroke
+        trackPaint.color = colorTrack
+        if (level < 100) {
+            canvas.drawCircle(cx, cy, radius, trackPaint)
+        }
 
         // 进度环：从顶部顺时针，level * 3.6 度
         levelPaint.strokeWidth = stroke

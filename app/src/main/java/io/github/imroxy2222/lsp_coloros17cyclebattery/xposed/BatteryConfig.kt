@@ -20,6 +20,7 @@ object BatteryConfig {
     const val KEY_COLOR_NORMAL = "color_normal"
     const val KEY_COLOR_CHARGING = "color_charging"
     const val KEY_COLOR_LOW = "color_low"
+    const val KEY_COLOR_TRACK = "color_track"
     const val KEY_LOW_LEVEL = "low_level_threshold"
 
     const val DEFAULT_ENABLED = true
@@ -30,6 +31,8 @@ object BatteryConfig {
     const val DEFAULT_COLOR_NORMAL = 0xFF2196F3.toInt()
     const val DEFAULT_COLOR_CHARGING = 0xFF31CA56.toInt()
     const val DEFAULT_COLOR_LOW = 0xFF2196F3.toInt()
+    /** 未充电部分轨道色：半透明黑，叠加在任意壁纸上都接近 Flyme 的浅灰轨道 */
+    const val DEFAULT_COLOR_TRACK = 0x1F000000
     const val DEFAULT_LOW_LEVEL = 30
 
     /** 电量环外径上下限（dp，圆心为摄像头切孔中心） */
@@ -57,6 +60,7 @@ object BatteryConfig {
         val colorNormal: Int = DEFAULT_COLOR_NORMAL,
         val colorCharging: Int = DEFAULT_COLOR_CHARGING,
         val colorLow: Int = DEFAULT_COLOR_LOW,
+        val colorTrack: Int = DEFAULT_COLOR_TRACK,
         val lowLevelThreshold: Int = DEFAULT_LOW_LEVEL,
     )
 
@@ -71,6 +75,7 @@ object BatteryConfig {
         colorNormal = prefs.getInt(KEY_COLOR_NORMAL, DEFAULT_COLOR_NORMAL),
         colorCharging = prefs.getInt(KEY_COLOR_CHARGING, DEFAULT_COLOR_CHARGING),
         colorLow = prefs.getInt(KEY_COLOR_LOW, DEFAULT_COLOR_LOW),
+        colorTrack = prefs.getInt(KEY_COLOR_TRACK, DEFAULT_COLOR_TRACK),
         lowLevelThreshold = prefs.getInt(KEY_LOW_LEVEL, DEFAULT_LOW_LEVEL),
     )
 }

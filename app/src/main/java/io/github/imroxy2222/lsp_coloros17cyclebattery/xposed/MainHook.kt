@@ -159,6 +159,7 @@ class MainHook : XposedModule() {
                 Int::class.javaPrimitiveType,
                 Int::class.javaPrimitiveType,
                 Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
             )
         }.getOrNull()
     }
@@ -461,6 +462,7 @@ class MainHook : XposedModule() {
             cfg.colorNormal,
             cfg.colorCharging,
             cfg.colorLow,
+            cfg.colorTrack,
             cfg.lowLevelThreshold,
         )
     }

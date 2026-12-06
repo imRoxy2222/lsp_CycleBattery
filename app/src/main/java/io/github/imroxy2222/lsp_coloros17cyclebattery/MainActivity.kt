@@ -302,6 +302,13 @@ fun SettingsScreen() {
                     cfg = cfg.copy(colorLow = c)
                     commit { it.putInt(BatteryConfig.KEY_COLOR_LOW, c) }
                 }
+                ColorRow(
+                    label = "轨道（未充电部分）",
+                    current = cfg.colorTrack,
+                ) { c ->
+                    cfg = cfg.copy(colorTrack = c)
+                    commit { it.putInt(BatteryConfig.KEY_COLOR_TRACK, c) }
+                }
             }
         }
 
@@ -409,10 +416,14 @@ private fun formatNum(v: Float, decimals: Int): String =
         String.format(Locale.US, "%.${decimals}f", v)
     }
 
+/** 不透明色显示 6 位，含透明度时显示 8 位 AARRGGBB，便于确认轨道等半透明颜色 */
+private fun formatHex(color: Int): String =
+    if ((color ushr 24) == 0xFF) "#%06X".format(color and 0xFFFFFF) else "#%08X".format(color)
+
 @Composable
 private fun ColorRow(label: String, current: Int, onPick: (Int) -> Unit) {
     val focusManager = LocalFocusManager.current
-    var hex by remember(current) { mutableStateOf("#%06X".format(current and 0xFFFFFF)) }
+    var hex by remember(current) { mutableStateOf(formatHex(current)) }
     var invalid by remember { mutableStateOf(false) }
 
     fun commitHex() {
@@ -425,7 +436,7 @@ private fun ColorRow(label: String, current: Int, onPick: (Int) -> Unit) {
         // 6 位视为不透明；8 位为 AARRGGBB
         val color = (if (cleaned.length == 6) argb or 0xFF000000L else argb).toInt()
         onPick(color)
-        hex = "#%06X".format(color and 0xFFFFFF)
+        hex = formatHex(color)
         invalid = false
         focusManager.clearFocus()
     }
