@@ -9,17 +9,22 @@
 
 ## 功能
 
-- 电量环绘制在前置摄像头切孔周围（自动从系统 `DisplayCutout` 读取位置）
-- 三态颜色可自定义：普通 / 充电 / 低电量（支持色板选择与 Hex 手动输入）
+- 电量环绘制在前置摄像头切孔周围（自动从系统 `DisplayCutout` 读取位置，低版本系统回退手动偏移）
+- 颜色可自定义：普通 / 充电 / 低电量 / 省电模式 / 轨道（支持色板选择与 Hex 手动输入）
+- 已适配机型（ColorOS / Flyme）根据状态栏背景明暗自动切换颜色，并提供深色背景专用配色
 - 未充电部分绘制为灰色整圆轨道（仿 Flyme），轨道颜色可自定义（默认半透明黑，适配深浅壁纸）
-- 外观可调：环大小、水平/垂直偏移、线条粗细（滑条 + 数值手动输入）
+- 外观可调：环大小、水平/垂直偏移、线条粗细、低电量阈值（滑条 + 数值手动输入）
 - 所有配置即时生效（RemotePreferences 实时推送，无需重启系统界面）
 - 横屏自动隐藏，竖屏自动恢复
 - 可选隐藏桌面图标，仍可从 LSPosed 管理器启动
 - 状态栏区域被占用时自动让位隐藏：
   - ColorOS：流体云胶囊、通知中心、分离式控制中心
   - HyperOS：通知中心、控制中心、灵动岛
-- **机型适配可插拔**：实现 `RingVisibilityPolicy` 即可接入新机型，核心绘制逻辑无需改动
+- 可选隐藏状态栏重复元素（按机型显示开关）：
+  - ColorOS：充电闪电图标
+  - HyperOS：系统电量图标与百分比
+- 模块内可一键重启系统界面（SystemUI），无需整机重启
+- **机型适配可插拔**：可见性策略、配色方案、元素隐藏均按品牌独立实现，核心绘制逻辑无需改动
 - Hook 全部带异常保护，任何失败只降级为“不隐藏”，不影响 SystemUI 稳定性
 
 ## 实测机型
@@ -29,8 +34,8 @@
 | OnePlus PKR110 | ColorOS 17 / Android 17 | 电量环显示、流体云显示时隐藏、左侧通知中心隐藏、右侧控制中心隐藏、沉浸式全屏隐藏 |
 | Redmi Note 12 Turbo (23049RAD8C) | HyperOS 3.0 / Android 15 | 电量环显示、左侧通知中心隐藏、右侧控制中心隐藏、灵动岛隐藏、触摸正常 |
 
-> 仅在上述机型与系统版本实测。其他厂商机型可能需要在 `xposed/adapt` 目录下
-> 补充对应的 `RingVisibilityPolicy` 实现。
+> 仅在上述机型与系统版本实测。其他厂商机型可能需要在 `xposed/adapt`、
+> `xposed/colorscheme` 或 `xposed/hide` 目录下补充对应的适配实现。
 >
 > 边界场景已验证：后台存在音乐 App 但未播放时电量环保持显示，仅在实际播放、
 > 流体云出现或下拉面板展开时隐藏。
@@ -94,10 +99,12 @@
 ## 配合系统设置
 
 ColorOS 可在系统设置中隐藏原电池图标（设置 → 通知与状态栏 → 状态栏 → 电池图标），
-隐藏后 WiFi、信号等图标会自动补位，电量环独立显示在摄像头周围。
+隐藏后 WiFi、信号等图标会自动补位，电量环独立显示在摄像头周围；模块「元素隐藏」
+还可以进一步隐藏充电时出现的闪电图标。
 
-HyperOS 目前没有隐藏系统电池图标的设置项，会同时显示系统电池图标与电量环。
-其电池图标由 MIUI 私有视图 `MiuiBatteryMeterView` 绘制，本模块暂未实现隐藏。
+HyperOS 目前没有隐藏系统电池图标的设置项，可在模块「元素隐藏」中开启
+「隐藏电量图标」，直接隐藏 `MiuiBatteryMeterView` 绘制的系统电量图标与百分比，
+避免与电量环重复显示。
 
 ## 环境要求
 
@@ -111,13 +118,15 @@ HyperOS 目前没有隐藏系统电池图标的设置项，会同时显示系统
 
 ## 机型适配
 
-`RingVisibilityPolicy` 是唯一的机型扩展点：
+机型适配有三类扩展点，均按品牌在对应的注册中心返回实现，新增机型无需改动核心逻辑：
 
-1. 在 `app/src/main/java/io/github/imroxy2222/lsp_coloros17cyclebattery/xposed/adapt/`
-   下新建实现；
-2. 在 `RingVisibilityPolicies.forDevice()` 中按品牌/机型返回该实现；
-3. `shouldHide()` 返回 `true` 时电量环隐藏，`false` 时恢复显示；
-4. `attach()` 中安装所需的 Hook / 监听，失败时静默降级即可。
+| 扩展点 | 目录 | 注册位置 | 作用 |
+| --- | --- | --- | --- |
+| `RingVisibilityPolicy` | `xposed/adapt/` | `RingVisibilityPolicies.forDevice()` | 状态栏区域被占用时自动隐藏电量环 |
+| `RingColorScheme` | `xposed/colorscheme/` | `RingColorSchemes.forDevice()` | 根据状态栏背景明暗自动切换配色 |
+| `StatusBarHidePolicy` | `xposed/hide/` | `HidePolicies.forDevice()` | 隐藏状态栏重复元素（闪电 / 电量图标） |
+
+以可见性策略为例：
 
 ```kotlin
 class MyDeviceCapsulePolicy : RingVisibilityPolicy {
@@ -138,7 +147,12 @@ class MyDeviceCapsulePolicy : RingVisibilityPolicy {
 }
 ```
 
-适配类位于 `xposed.adapt` 包，已加入 keep 规则，release 混淆不影响加载。
+1. 在对应目录下新建实现，并填写 `feature` 属性（模块界面据此展示适配功能）；
+2. 在对应注册中心的 `forDevice()` 中按品牌/机型返回该实现；
+3. `attach()` 中安装所需的 Hook / 监听，失败时静默降级即可。
+
+适配类已加入 keep 规则，release 混淆不影响加载。新增品牌的界面文案统一定义在
+`BatteryConfig` 的 `AdaptFeatures` / `HideFeatures` 中，展示与实际生效能力保持一致。
 
 ## 安装
 
@@ -156,6 +170,7 @@ class MyDeviceCapsulePolicy : RingVisibilityPolicy {
 | Android Gradle Plugin | 9.5.3 |
 | Kotlin | 2.5.0 |
 | Compose BOM | 2026.12.00 |
+| Miuix | 0.9.5-rc04 |
 | compileSdk / targetSdk | 37.2 / 37 |
 | minSdk | 27 |
 | libxposed API / service | 102.0.0 |
@@ -175,20 +190,38 @@ class MyDeviceCapsulePolicy : RingVisibilityPolicy {
 
 ```
 app/src/main/java/io/github/imroxy2222/lsp_coloros17cyclebattery/
-├── MainActivity.kt                 # Compose 配置界面
-├── ui/theme/                       # Material 3 主题
+├── MainActivity.kt                 # Compose + Miuix 配置界面
+├── ui/theme/                       # Miuix 主题
 └── xposed/
     ├── MainHook.kt                 # 模块入口、Hook、悬浮窗管理
     ├── CameraRingView.kt           # 电量环自绘 View
-    ├── BatteryConfig.kt            # 配置键与默认值
+    ├── BatteryConfig.kt            # 配置键、默认值、机型识别与适配功能文案
     ├── RingVisibilityPolicy.kt     # 机型可见性扩展接口
-    ├── RingVisibilityPolicies.kt   # 按品牌选择策略
-    └── adapt/
-        ├── PolicyReflect.kt              # 共享反射 / Hook 工具（带缓存）
-        ├── ColorOSFluidCloudPolicy.kt    # ColorOS 流体云
-        ├── ColorOSShadePolicy.kt         # ColorOS 通知中心 / 控制中心
-        ├── HyperOSIslandPolicy.kt        # HyperOS 灵动岛
-        └── HyperOSShadePolicy.kt         # HyperOS 通知中心 / 控制中心
+    ├── RingVisibilityPolicies.kt   # 按品牌选择可见性策略
+    ├── adapt/
+    │   ├── PolicyReflect.kt                  # 共享反射 / Hook 工具（带缓存）
+    │   ├── PollingRingVisibilityPolicy.kt    # 轮询式可见性策略基类
+    │   ├── WeakInstanceRegistry.kt           # 宿主实例弱引用注册表
+    │   ├── ColorOSFluidCloudPolicy.kt        # ColorOS 流体云
+    │   ├── ColorOSShadePolicy.kt             # ColorOS 通知中心 / 控制中心
+    │   ├── HyperOSIslandPolicy.kt            # HyperOS 灵动岛
+    │   └── HyperOSShadePolicy.kt             # HyperOS 通知中心 / 控制中心
+    ├── colorscheme/
+    │   ├── RingColorScheme.kt                     # 配色扩展接口
+    │   ├── RingColorSchemes.kt                    # 按品牌选择配色方案
+    │   ├── DarkIconDispatcherRingColorScheme.kt   # 状态栏明暗监听共用基类
+    │   ├── ColorOSRingColorScheme.kt              # ColorOS 自动变色
+    │   └── FlymeRingColorScheme.kt                # Flyme 自动变色
+    ├── hide/
+    │   ├── StatusBarHidePolicy.kt                 # 状态栏元素隐藏扩展接口
+    │   ├── HideFeature.kt                         # 隐藏功能目录与文案
+    │   ├── HidePolicies.kt                        # 按品牌选择隐藏策略
+    │   ├── ColorOSChargingIconHidePolicy.kt       # ColorOS 充电闪电隐藏
+    │   └── HyperOSBatteryIconHidePolicy.kt        # HyperOS 电量图标隐藏
+    └── compat/
+        ├── CutoutCompat.kt                        # 切孔信息分版本入口
+        ├── CutoutCompatApi29.kt                   # Android 10 实现
+        └── CutoutCompatApi30.kt                   # Android 11+ 实现
 ```
 
 ## 说明与排查
@@ -202,3 +235,7 @@ app/src/main/java/io/github/imroxy2222/lsp_coloros17cyclebattery/
   - 关键成功日志：`camera ring overlay added`
   - 策略安装日志：`attached ring visibility policy: <名称>`
   - 状态切换日志：`... hide ring = true/false`
+
+## 许可证
+
+本项目基于 [MIT License](LICENSE) 开源。
