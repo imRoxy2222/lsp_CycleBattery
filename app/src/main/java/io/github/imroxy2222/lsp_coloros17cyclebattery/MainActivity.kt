@@ -14,23 +14,31 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -49,10 +57,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +80,7 @@ import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.BatteryConfig
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import java.util.Locale
+import kotlinx.coroutines.delay
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.min
@@ -168,6 +180,23 @@ fun SettingsScreen() {
     var showResetColors by remember { mutableStateOf(false) }
     // 仅配色适配机型（如 ColorOS）提供 深色背景 / 省电模式 扩展颜色
     val colorAdapted = remember { BatteryConfig.isRingColorAdapted() }
+    // 水平偏移是相对摄像头切孔中心的微调；ROM 未上报切孔时会回退到屏幕中央，
+    // 因此把可调范围按屏幕宽度放宽，保证角落打孔也能手动对齐。
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat()
+    val offsetXLimit = remember(screenWidthDp) {
+        maxOf(BatteryConfig.OFFSET_MAX_DP, screenWidthDp / 2f + 24f)
+    }
+    // 输入法弹出后，系统只会把输入框抬到刚好不被遮挡的位置；这里额外上移一点，
+    // 让输入框和键盘之间留出可视余量。
+    val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    val scrollState = rememberScrollState()
+    LaunchedEffect(imeVisible) {
+        if (imeVisible) {
+            delay(200)
+            scrollState.animateScrollBy(with(density) { 96.dp.toPx() })
+        }
+    }
 
     fun resetColors() {
         val defaults = BatteryConfig.defaults()
@@ -202,7 +231,9 @@ fun SettingsScreen() {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState()),
+                .consumeWindowInsets(innerPadding)
+                .imePadding()
+                .verticalScroll(scrollState),
         ) {
             Column(
                 modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp),
@@ -249,7 +280,7 @@ fun SettingsScreen() {
                     SliderRow(
                         label = "水平偏移（右为正）",
                         value = cfg.offsetXDp,
-                        range = BatteryConfig.OFFSET_MIN_DP..BatteryConfig.OFFSET_MAX_DP,
+                        range = -offsetXLimit..offsetXLimit,
                         decimals = 1,
                         unit = "dp",
                     ) { v ->
@@ -381,6 +412,10 @@ fun SettingsScreen() {
                 )
             }
             Spacer(modifier = Modifier.height(28.dp))
+            if (imeVisible) {
+                // 给“额外上移”留出滚动空间
+                Spacer(modifier = Modifier.height(96.dp))
+            }
         }
     }
 
@@ -626,6 +661,8 @@ private fun ColorPickerDialog(
     val outline = MiuixTheme.colorScheme.outline
     val focusManager = LocalFocusManager.current
     val hexState = rememberTextFieldState(formatHex(selected.toArgb()))
+    val hexInteraction = remember { MutableInteractionSource() }
+    val hexFocused by hexInteraction.collectIsFocusedAsState()
     val hsv = remember(selected) {
         FloatArray(3).also { AndroidColor.colorToHSV(selected.toArgb(), it) }
     }
@@ -760,22 +797,42 @@ private fun ColorPickerDialog(
                             .border(1.dp, MiuixTheme.colorScheme.outline, CircleShape),
                     )
                     Spacer(modifier = Modifier.width(12.dp))
-                    TextField(
-                        state = hexState,
-                        modifier = Modifier.weight(1f),
-                        insideMargin = DpSize(12.dp, 8.dp),
-                        cornerRadius = 12.dp,
-                        textStyle = MiuixTheme.textStyles.footnote1.copy(
-                            fontFamily = FontFamily.Monospace,
-                            textAlign = TextAlign.End,
-                        ),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Ascii,
-                            imeAction = ImeAction.Done,
-                        ),
-                        onKeyboardAction = { commitHex() },
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MiuixTheme.colorScheme.secondaryContainer)
+                            .border(
+                                width = 1.dp,
+                                color = if (hexFocused) {
+                                    MiuixTheme.colorScheme.primary
+                                } else {
+                                    MiuixTheme.colorScheme.outline
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                            )
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BasicTextField(
+                            state = hexState,
+                            modifier = Modifier.fillMaxWidth(),
+                            textStyle = MiuixTheme.textStyles.footnote1.copy(
+                                color = MiuixTheme.colorScheme.onSurfaceContainer,
+                                fontFamily = FontFamily.Monospace,
+                                textAlign = TextAlign.End,
+                            ),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Ascii,
+                                imeAction = ImeAction.Done,
+                            ),
+                            onKeyboardAction = { commitHex() },
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            interactionSource = hexInteraction,
+                            cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))

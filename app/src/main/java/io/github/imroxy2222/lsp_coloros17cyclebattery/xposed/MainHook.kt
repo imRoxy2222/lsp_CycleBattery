@@ -6,9 +6,11 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.Display
 import android.view.DisplayCutout
 import android.view.Gravity
 import android.view.View
@@ -517,15 +519,48 @@ class MainHook : XposedModule() {
         }
     }
 
-    /** 摄像头切孔中心（屏幕坐标），无切孔时回退到顶部中央 */
+    /**
+     * 摄像头切孔中心（屏幕坐标）。优先使用系统上报的实际切孔位置，
+     * 这样左上/右上角打孔也能直接对准；仅在 ROM 不暴露切孔时才回退到顶部中央，
+     * 此时用户可用水平偏移手动对齐。
+     */
     private fun cutoutCenter(
         ctx: Context,
         screenWidth: Int,
         density: Float,
-    ): FloatArray =
-        runCatching { cutoutRect(ctx.display.cutout) }.getOrNull()
-            ?.let { floatArrayOf(it.exactCenterX(), it.exactCenterY()) }
-            ?: floatArrayOf(screenWidth / 2f, 24f * density)
+    ): FloatArray {
+        val rect = findCutout(ctx)?.let(::cutoutRect)
+        return if (rect != null) {
+            floatArrayOf(rect.exactCenterX(), rect.exactCenterY())
+        } else {
+            floatArrayOf(screenWidth / 2f, 24f * density)
+        }
+    }
+
+    /**
+     * 获取系统切孔信息。SystemUI 的 Application Context 不一定和 Display 关联，
+     * 因此优先走 DisplayManager；部分 ROM 只在 WindowMetrics 的 Insets 里暴露切孔。
+     */
+    private fun findCutout(ctx: Context): DisplayCutout? {
+        runCatching {
+            ctx.getSystemService(DisplayManager::class.java)
+                ?.getDisplay(Display.DEFAULT_DISPLAY)
+                ?.cutout
+        }.getOrNull()?.let { return it }
+        runCatching {
+            ctx.getSystemService(WindowManager::class.java)
+                ?.currentWindowMetrics
+                ?.windowInsets
+                ?.displayCutout
+        }.getOrNull()?.let { return it }
+        runCatching {
+            ctx.getSystemService(WindowManager::class.java)
+                ?.maximumWindowMetrics
+                ?.windowInsets
+                ?.displayCutout
+        }.getOrNull()?.let { return it }
+        return runCatching { ctx.display?.cutout }.getOrNull()
+    }
 
     /** 取四边中第一个有效的切孔矩形 */
     private fun cutoutRect(cutout: DisplayCutout?): Rect? =
