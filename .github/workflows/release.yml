@@ -135,13 +135,14 @@ jobs:
           TAG="$TAG_NAME"
           PREV=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
           if [ -n "$PREV" ]; then
-            COMMITS=$(git log --reverse --no-merges --format='#%h %s' "$PREV..$TAG")
+            COMMITS=$(git log --reverse --no-merges --format='%h %s' "$PREV..$TAG")
           else
-            COMMITS=$(git log --reverse --no-merges --format='#%h %s' "$TAG")
+            COMMITS=$(git log --reverse --no-merges --format='%h %s' "$TAG")
           fi
           {
             echo 'RELEASE_BODY<<EOF'
             echo "版本 ${TAG}（versionName ${APK_VN}）"
+            echo ""
             if [ -n "$COMMITS" ]; then
               echo "$COMMITS"
             fi
