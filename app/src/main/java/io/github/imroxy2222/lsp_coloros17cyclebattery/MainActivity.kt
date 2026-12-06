@@ -77,6 +77,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.imroxy2222.lsp_coloros17cyclebattery.ui.theme.ColorOS17CycleBatteryTheme
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.BatteryConfig
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.hide.HideFeatures
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
 import java.util.Locale
@@ -296,6 +297,30 @@ fun SettingsScreen() {
                         adaptedFeatures.forEachIndexed { index, feature ->
                             if (index > 0) RowDivider()
                             FeatureRow(title = feature.title, summary = feature.summary)
+                        }
+                    }
+                }
+
+                SectionTitle("元素隐藏")
+                val hideFeatures = remember { HideFeatures.forDevice() }
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    if (hideFeatures.isEmpty()) {
+                        FeatureRow(
+                            title = "无特殊隐藏功能",
+                            summary = "当前系统 $systemOs 暂无可隐藏的状态栏元素，可在系统设置中自行调整。",
+                        )
+                    } else {
+                        hideFeatures.forEachIndexed { index, feature ->
+                            if (index > 0) RowDivider()
+                            SwitchPreference(
+                                checked = BatteryConfig.isHideEnabled(cfg, feature.key),
+                                onCheckedChange = { v ->
+                                    cfg = BatteryConfig.withHideEnabled(cfg, feature.key, v)
+                                    commit { it.putBoolean(feature.key, v) }
+                                },
+                                title = feature.title,
+                                summary = feature.summary,
+                            )
                         }
                     }
                 }

@@ -19,6 +19,8 @@ import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.colorscheme.RingCol
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.colorscheme.RingColorScheme
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.colorscheme.RingColorSchemes
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.compat.CutoutCompat
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.hide.HidePolicies
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.hide.StatusBarHidePolicy
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
@@ -95,6 +97,7 @@ class MainHook : XposedModule() {
             return@OnSharedPreferenceChangeListener
         }
         appContext?.let(::syncOverlay)
+        refreshHidePolicies(key)
     }
 
     /** SystemUI Application 上下文（Application onCreate 后可用） */
@@ -115,6 +118,9 @@ class MainHook : XposedModule() {
 
     /** 当前机型适配的配色方案（空表示使用通用四色，不随背景明暗变色） */
     private var colorScheme: RingColorScheme? = null
+
+    /** 当前机型适配的状态栏元素隐藏策略 */
+    private var hidePolicies: List<StatusBarHidePolicy> = emptyList()
 
     /** 按策略当前是否应隐藏电量环（悬浮窗重建时回放） */
     @Volatile
@@ -151,6 +157,7 @@ class MainHook : XposedModule() {
             hostClassLoader = param.defaultClassLoader
             attachVisibilityPolicies(param.defaultClassLoader)
             attachColorScheme(param.defaultClassLoader)
+            attachHidePolicies(param.defaultClassLoader)
             hookApplicationCreate()
             hookCommandQueueTopAppHides()
         } catch (t: Throwable) {
@@ -409,6 +416,51 @@ class MainHook : XposedModule() {
             env.darkBackground == true,
             env.powerSaveMode,
         )
+    }
+
+    // ------------------------------------------------------------------
+    // 状态栏元素隐藏策略（StatusBarHidePolicy）
+    // ------------------------------------------------------------------
+
+    /**
+     * 按机型安装隐藏策略。策略在 SystemUI 启动早期安装 Hook，
+     * 以便在宿主创建电量视图前接管充电图标刷新逻辑。
+     */
+    private fun attachHidePolicies(hostClassLoader: ClassLoader) {
+        try {
+            val policies = HidePolicies.forDevice()
+            if (policies.isEmpty()) {
+                log(Log.INFO, TAG, "no status bar hide policy for this device")
+                return
+            }
+            policies.forEach { policy ->
+                runCatching {
+                    policy.attach(this, hostClassLoader) {
+                        runCatching {
+                            BatteryConfig.isHideEnabled(readCfg(), policy.feature.key)
+                        }.getOrDefault(false)
+                    }
+                }
+                    .onSuccess { log(Log.INFO, TAG, "attached status bar hide policy: ${policy.name}") }
+                    .onFailure { log(Log.WARN, TAG, "attach hide policy ${policy.name} failed", it) }
+            }
+            hidePolicies = policies
+        } catch (t: Throwable) {
+            log(Log.ERROR, TAG, "attach hide policies failed", t)
+        }
+    }
+
+    /** 开关变化：切回主线程让对应策略立即恢复 / 重新隐藏已捕获的控件 */
+    private fun refreshHidePolicies(changedKey: String?) {
+        if (hidePolicies.none { it.feature.key == changedKey }) return
+        mainHandler.post {
+            hidePolicies.forEach { policy ->
+                runCatching { policy.onToggleChanged() }
+                    .onFailure {
+                        log(Log.WARN, TAG, "refresh hide policy ${policy.name} failed", it)
+                    }
+            }
+        }
     }
 
     // ------------------------------------------------------------------
