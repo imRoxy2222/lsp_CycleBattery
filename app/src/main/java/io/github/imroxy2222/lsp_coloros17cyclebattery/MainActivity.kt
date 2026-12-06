@@ -92,6 +92,7 @@ import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.FloatingActionButton
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -105,6 +106,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Error1
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -178,6 +180,7 @@ fun SettingsScreen() {
     val context = LocalContext.current
     var launcherHidden by remember { mutableStateOf(isLauncherHidden(context)) }
     var showResetColors by remember { mutableStateOf(false) }
+    var showRestartSystemUi by remember { mutableStateOf(false) }
     // 仅配色适配机型（如 ColorOS）提供 深色背景 / 省电模式 扩展颜色
     val colorAdapted = remember { BatteryConfig.isRingColorAdapted() }
     val systemOs = remember { BatteryConfig.systemOsName() }
@@ -226,6 +229,22 @@ fun SettingsScreen() {
             SmallTopAppBar(
                 title = "安卓通用环形电量",
             )
+        },
+        floatingActionButton = {
+            if (!imeVisible) {
+                FloatingActionButton(
+                    onClick = { showRestartSystemUi = true },
+                ) {
+                    Icon(
+                        painter = rememberSymbolPainter(
+                            MiuixIcons.Symbol.Refresh,
+                            defaultSize = 26.dp,
+                        ),
+                        contentDescription = "重启系统界面",
+                        tint = MiuixTheme.colorScheme.onPrimary,
+                    )
+                }
+            }
         },
     ) { innerPadding ->
         Column(
@@ -451,7 +470,8 @@ fun SettingsScreen() {
                     detail = "所有参数（大小 / 位置 / 粗细 / 颜色）均即时生效，无需重启系统界面；电量与充电状态由系统电池广播驱动。电量环不响应触摸，不影响正常操作。",
                 )
             }
-            Spacer(modifier = Modifier.height(28.dp))
+            // 给右下角悬浮按钮留出空间，避免遮住最后一项提示
+            Spacer(modifier = Modifier.height(88.dp))
             if (imeVisible) {
                 // 给“额外上移”留出滚动空间
                 Spacer(modifier = Modifier.height(96.dp))
@@ -467,6 +487,31 @@ fun SettingsScreen() {
             onConfirm = {
                 resetColors()
                 showResetColors = false
+            },
+        )
+    }
+
+    if (showRestartSystemUi) {
+        ConfirmDialog(
+            title = "重启系统界面",
+            message = buildString {
+                append("确定要重启系统界面（SystemUI）吗？\n\n")
+                append("重启期间状态栏和导航栏会短暂消失，随后由系统自动恢复，通常不影响正在运行的应用。\n\n")
+                append("注意：短时间内反复重启，LSPosed 可能判定系统启动失败，进入安全模式并自动禁用全部模块。请勿连续操作。\n\n")
+                append("该功能仅在模块已对 SystemUI 生效时可用。")
+                if (!serviceBound) {
+                    append("\n\n当前未连接 Xposed 服务，无法发送重启指令。")
+                }
+            },
+            confirmText = "重启",
+            confirmEnabled = serviceBound,
+            onDismiss = { showRestartSystemUi = false },
+            onConfirm = {
+                prefs?.edit()?.putLong(
+                    BatteryConfig.KEY_RESTART_SYSTEMUI,
+                    System.nanoTime(),
+                )?.apply()
+                showRestartSystemUi = false
             },
         )
     }
@@ -935,6 +980,8 @@ private fun ConfirmDialog(
     message: String,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
+    confirmText: String = "确定",
+    confirmEnabled: Boolean = true,
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -981,9 +1028,10 @@ private fun ConfirmDialog(
                     Button(
                         onClick = onConfirm,
                         modifier = Modifier.weight(1f),
+                        enabled = confirmEnabled,
                         colors = ButtonDefaults.buttonColorsPrimary(),
                     ) {
-                        Text(text = "确定", style = MiuixTheme.textStyles.button)
+                        Text(text = confirmText, style = MiuixTheme.textStyles.button)
                     }
                 }
             }

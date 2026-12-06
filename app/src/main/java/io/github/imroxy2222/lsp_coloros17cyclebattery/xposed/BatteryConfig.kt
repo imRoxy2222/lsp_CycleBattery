@@ -27,6 +27,13 @@ object BatteryConfig {
     const val KEY_COLOR_TRACK_DARK = "color_track_dark"
     const val KEY_LOW_LEVEL = "low_level_threshold"
 
+    /**
+     * 重启 SystemUI 的一次性触发键。
+     * 模块 App 写入新值后，SystemUI 侧的 Hook 监听变化并结束自身进程，
+     * 由系统自动重新拉起；值本身没有含义，只用于制造一次变化。
+     */
+    const val KEY_RESTART_SYSTEMUI = "restart_systemui"
+
     const val DEFAULT_ENABLED = true
     const val DEFAULT_SIZE_DP = 27f
     const val DEFAULT_OFFSET_X_DP = 0f

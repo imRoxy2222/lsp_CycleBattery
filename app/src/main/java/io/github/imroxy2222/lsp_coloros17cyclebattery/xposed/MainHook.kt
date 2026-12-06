@@ -9,6 +9,7 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -86,7 +87,13 @@ class MainHook : XposedModule() {
     }
 
     /** 配置变化监听器（需强引用：RemotePreferences 内部用 WeakHashMap 保存监听器） */
-    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == BatteryConfig.KEY_RESTART_SYSTEMUI) {
+            log(Log.INFO, TAG, "restart systemui requested, killing SystemUI process")
+            // 模块运行在 SystemUI 进程内，结束自身进程即可；系统会自动重新拉起
+            Process.killProcess(Process.myPid())
+            return@OnSharedPreferenceChangeListener
+        }
         appContext?.let(::syncOverlay)
     }
 
