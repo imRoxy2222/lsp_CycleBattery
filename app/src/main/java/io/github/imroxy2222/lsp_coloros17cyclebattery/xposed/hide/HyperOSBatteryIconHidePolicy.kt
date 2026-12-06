@@ -1,6 +1,9 @@
 package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.hide
 
 import android.content.res.Configuration
+import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.View
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect
@@ -35,6 +38,9 @@ class HyperOSBatteryIconHidePolicy : StatusBarHidePolicy {
         private const val VISIBILITY_METHOD = "onVisibilityChanged"
         private const val CONFIG_METHOD = "onConfigurationChanged"
 
+        /** MiuiBatteryMeterView 实现的 ConfigurationListener 回调 */
+        private const val HOST_CONFIG_METHOD = "onConfigChanged"
+
         /** BatteryIndicator 内部刷新可见性的方法名片段 */
         private const val UPDATE_HINT = "update"
     }
@@ -47,16 +53,41 @@ class HyperOSBatteryIconHidePolicy : StatusBarHidePolicy {
 
     private var attached: Boolean = false
 
-    /** 已登记的视图（弱引用，避免影响 SystemUI 回收）及宿主最近一次期望的可见性 */
+    /** 已登记的视图（弱引用）、宿主期望的可见性、以及本策略最近写入的可见性 */
     private class TrackedView(
         val ref: WeakReference<View>,
         @Volatile var hostVisibility: Int,
+        @Volatile var selfVisibility: Int = View.NO_ID,
     )
 
     private val tracked = CopyOnWriteArrayList<TrackedView>()
 
     /** 正在由本策略改写可见性，用于忽略自身触发的 onVisibilityChanged 回调 */
     private val forcing = ThreadLocal.withInitial { false }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** 旋转后 DisplayManager 回调早于 Configuration 更新，延迟一拍再读取方向 */
+    private var displayListenerRegistered: Boolean = false
+
+    @Volatile
+    private var lastDisplayLandscape: Boolean? = null
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+
+        override fun onDisplayRemoved(displayId: Int) = Unit
+
+        override fun onDisplayChanged(displayId: Int) {
+            mainHandler.postDelayed({
+                val sample = tracked.firstOrNull()?.ref?.get() ?: return@postDelayed
+                val landscape = isLandscape(sample)
+                if (lastDisplayLandscape == landscape) return@postDelayed
+                lastDisplayLandscape = landscape
+                reapplyOrientation("displayChanged")
+            }, 250)
+        }
+    }
 
     override fun attach(
         xposed: XposedInterface,
@@ -139,8 +170,44 @@ class HyperOSBatteryIconHidePolicy : StatusBarHidePolicy {
                 }.onFailure { log(Log.WARN, "hook ${method.name} failed", it) }
             }
 
-        // 两类视图都没有重写 View#onConfigurationChanged，旋转时在 View 层统一接管
+        // 旋转时的方向变化：宿主 ConfigurationListener + View 回调 + DisplayManager 三重兜底
+        batteryCls?.let { hookHostConfigChanged(xposed, it) }
         hookViewConfigurationChanged(xposed)
+    }
+
+    /** MiuiBatteryMeterView 作为 ConfigurationListener 会收到 onConfigChanged */
+    private fun hookHostConfigChanged(xposed: XposedInterface, cls: Class<*>) {
+        val method = cls.declaredMethods.firstOrNull {
+            it.name == HOST_CONFIG_METHOD && it.parameterTypes.size == 1
+        } ?: run {
+            log(Log.WARN, "method not found: $HOST_CONFIG_METHOD/1")
+            return
+        }
+
+        runCatching {
+            xposed.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(object : XposedInterface.Hooker {
+                    override fun intercept(chain: XposedInterface.Chain): Any? {
+                        val result = try {
+                            chain.proceed()
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        try {
+                            val view = chain.getThisObject() as? View
+                            val config = chain.getArg(0) as? Configuration
+                            if (view != null && config != null) {
+                                onConfigurationEvent(view, config, HOST_CONFIG_METHOD)
+                            }
+                        } catch (t: Throwable) {
+                            log(Log.WARN, "apply on host config changed failed", t)
+                        }
+                        return result
+                    }
+                })
+            log(Log.INFO, "hooked $HOST_CONFIG_METHOD")
+        }.onFailure { log(Log.WARN, "hook $HOST_CONFIG_METHOD failed", it) }
     }
 
     /** 监听 Framework 的 View#onConfigurationChanged，只处理已登记的电池视图 */
@@ -182,10 +249,41 @@ class HyperOSBatteryIconHidePolicy : StatusBarHidePolicy {
     }
 
     private fun onViewConfigurationChanged(view: View, config: Configuration) {
+        onConfigurationEvent(view, config, CONFIG_METHOD)
+    }
+
+    private fun onConfigurationEvent(view: View, config: Configuration, source: String) {
         val entry = tracked.firstOrNull { it.ref.get() === view } ?: return
-        if (!isEnabled()) return
+        val enabled = isEnabled()
         val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+        log(
+            Log.DEBUG,
+            "$source: ${view.javaClass.simpleName} landscape=$landscape " +
+                "host=${entry.hostVisibility} cur=${view.visibility} enabled=$enabled",
+        )
+        if (!enabled) return
         applyVisibility(view, if (landscape) entry.hostVisibility else View.GONE)
+    }
+
+    private fun reapplyOrientation(source: String) {
+        val enabled = isEnabled()
+        tracked.toList().forEach { entry ->
+            val view = entry.ref.get()
+            if (view == null) {
+                tracked.remove(entry)
+                return@forEach
+            }
+            val landscape = isLandscape(view)
+            log(
+                Log.DEBUG,
+                "$source: ${view.javaClass.simpleName} landscape=$landscape " +
+                    "host=${entry.hostVisibility} cur=${view.visibility} enabled=$enabled",
+            )
+            if (enabled) {
+                runCatching { applyVisibility(view, if (landscape) entry.hostVisibility else View.GONE) }
+                    .onFailure { log(Log.WARN, "apply on display changed failed", it) }
+            }
+        }
     }
 
     override fun onToggleChanged() {
@@ -208,7 +306,10 @@ class HyperOSBatteryIconHidePolicy : StatusBarHidePolicy {
     private fun onHostVisibility(view: View) {
         val entry = track(view, applyNow = false)
         if (forcing.get() == true) return
-        entry.hostVisibility = view.visibility
+        // 部分宿主分支会提前返回、不改可见性，此时读到的是本策略写入的值，不能当成宿主期望
+        if (view.visibility != entry.selfVisibility) {
+            entry.hostVisibility = view.visibility
+        }
         if (isEnabled() && !isLandscape(view)) {
             applyVisibility(view, View.GONE)
         }
@@ -216,6 +317,8 @@ class HyperOSBatteryIconHidePolicy : StatusBarHidePolicy {
 
     private fun applyVisibility(view: View, target: Int) {
         if (view.visibility == target) return
+        val entry = tracked.firstOrNull { it.ref.get() === view }
+        entry?.selfVisibility = target
         forcing.set(true)
         try {
             view.visibility = target
@@ -233,10 +336,27 @@ class HyperOSBatteryIconHidePolicy : StatusBarHidePolicy {
         if (existing != null) return existing
         val entry = TrackedView(WeakReference(view), view.visibility)
         tracked.add(entry)
+        registerDisplayListener(view)
         if (applyNow && isEnabled() && !isLandscape(view)) {
             applyVisibility(view, View.GONE)
         }
         return entry
+    }
+
+    private fun registerDisplayListener(view: View) {
+        if (displayListenerRegistered) return
+        displayListenerRegistered = true
+        runCatching {
+            val manager = view.context.getSystemService(DisplayManager::class.java)
+            if (manager != null) {
+                manager.registerDisplayListener(displayListener, mainHandler)
+            } else {
+                displayListenerRegistered = false
+            }
+        }.onFailure {
+            displayListenerRegistered = false
+            log(Log.WARN, "register display listener failed", it)
+        }
     }
 
     private fun isLandscape(view: View): Boolean =
