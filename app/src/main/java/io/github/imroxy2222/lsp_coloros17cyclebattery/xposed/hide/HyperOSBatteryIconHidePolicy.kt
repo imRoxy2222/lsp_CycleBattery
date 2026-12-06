@@ -39,7 +39,7 @@ class HyperOSBatteryIconHidePolicy : StatusBarHidePolicy {
 
     override val feature: HideFeature = HideFeatures.HYPEROS_BATTERY_ICON
 
-    private var isEnabled: (() -> Boolean)? = null
+    private lateinit var isEnabled: () -> Boolean
 
     private var attached: Boolean = false
 
@@ -137,7 +137,7 @@ class HyperOSBatteryIconHidePolicy : StatusBarHidePolicy {
     }
 
     override fun onToggleChanged() {
-        val enabled = isEnabled?.invoke() == true
+        val enabled = isEnabled()
         log(Log.INFO, "onToggleChanged: enabled=$enabled")
         // CopyOnWriteArrayList 的迭代器不支持 remove，用快照遍历 + 显式移除
         tracked.toList().forEach { entry ->
@@ -157,7 +157,7 @@ class HyperOSBatteryIconHidePolicy : StatusBarHidePolicy {
         val entry = track(view, applyNow = false)
         if (forcing.get() == true) return
         entry.hostVisibility = view.visibility
-        if (isEnabled?.invoke() == true) {
+        if (isEnabled()) {
             applyVisibility(view, View.GONE)
         }
     }
@@ -181,7 +181,7 @@ class HyperOSBatteryIconHidePolicy : StatusBarHidePolicy {
         if (existing != null) return existing
         val entry = TrackedView(WeakReference(view), view.visibility)
         tracked.add(entry)
-        if (applyNow && isEnabled?.invoke() == true) {
+        if (applyNow && isEnabled()) {
             applyVisibility(view, View.GONE)
         }
         return entry

@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,10 +62,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -75,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.edit
 import io.github.imroxy2222.lsp_coloros17cyclebattery.ui.theme.ColorOS17CycleBatteryTheme
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.BatteryConfig
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.hide.HideFeatures
@@ -111,6 +113,11 @@ import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+private object NoOpServiceListener : XposedServiceHelper.OnServiceListener {
+    override fun onServiceBind(service: XposedService) = Unit
+    override fun onServiceDied(service: XposedService) = Unit
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -168,14 +175,14 @@ fun SettingsScreen() {
         onDispose {
             prefListener?.let { prefs?.unregisterOnSharedPreferenceChangeListener(it) }
             prefListener = null
+            // XposedServiceHelper 没有反注册 API，且静态持有最后一个监听器。
+            // 用无状态监听器替换，避免 Activity 与 Compose 状态被静态引用。
+            XposedServiceHelper.registerListener(NoOpServiceListener)
         }
     }
 
     fun commit(block: (SharedPreferences.Editor) -> Unit) {
-        prefs?.edit()?.let { editor ->
-            block(editor)
-            editor.apply()
-        }
+        prefs?.edit { block(this) }
     }
 
     val context = LocalContext.current
@@ -186,14 +193,14 @@ fun SettingsScreen() {
     val colorAdapted = remember { BatteryConfig.isRingColorAdapted() }
     val systemOs = remember { BatteryConfig.systemOsName() }
     // 水平偏移是相对摄像头切孔中心的微调；ROM 未上报切孔时会回退到屏幕中央，
-    // 因此把可调范围按屏幕宽度放宽，保证角落打孔也能手动对齐。
-    val screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat()
-    val offsetXLimit = remember(screenWidthDp) {
-        maxOf(BatteryConfig.OFFSET_MAX_DP, screenWidthDp / 2f + 24f)
+    // 因此把可调范围按窗口宽度放宽，保证角落打孔也能手动对齐。
+    val density = LocalDensity.current
+    val windowWidthDp = with(density) { LocalWindowInfo.current.containerSize.width.toDp().value }
+    val offsetXLimit = remember(windowWidthDp) {
+        maxOf(BatteryConfig.OFFSET_MAX_DP, windowWidthDp / 2f + 24f)
     }
     // 输入法弹出后，系统只会把输入框抬到刚好不被遮挡的位置；这里额外上移一点，
     // 让输入框和键盘之间留出可视余量。
-    val density = LocalDensity.current
     val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val scrollState = rememberScrollState()
     LaunchedEffect(imeVisible) {
@@ -532,10 +539,12 @@ fun SettingsScreen() {
             confirmEnabled = serviceBound,
             onDismiss = { showRestartSystemUi = false },
             onConfirm = {
-                prefs?.edit()?.putLong(
-                    BatteryConfig.KEY_RESTART_SYSTEMUI,
-                    System.nanoTime(),
-                )?.apply()
+                prefs?.edit {
+                    putLong(
+                        BatteryConfig.KEY_RESTART_SYSTEMUI,
+                        System.nanoTime(),
+                    )
+                }
                 showRestartSystemUi = false
             },
         )
@@ -670,7 +679,7 @@ private fun SliderRow(
 ) {
     val focusManager = LocalFocusManager.current
     // 拖动期间使用本地值，松手才写入，避免频繁 IPC
-    var local by remember(value) { mutableStateOf(value) }
+    var local by remember(value) { mutableFloatStateOf(value) }
     val textState = rememberTextFieldState(formatNum(value, decimals))
 
     // 外部配置发生变化（例如系统界面侧同步）时刷新本地显示

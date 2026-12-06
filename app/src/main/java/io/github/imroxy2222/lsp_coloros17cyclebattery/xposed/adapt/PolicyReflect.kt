@@ -18,11 +18,13 @@ internal object PolicyReflect {
     /** 标记"该成员不存在"，避免重复查找 */
     private val ABSENT = Any()
 
-    private val fieldCache = ConcurrentHashMap<String, Any>()
-    private val methodCache = ConcurrentHashMap<String, Any>()
+    private val fieldCache = ConcurrentHashMap<MemberKey, Any>()
+    private val methodCache = ConcurrentHashMap<MemberKey, Any>()
+
+    private data class MemberKey(val className: String, val memberName: String)
 
     fun readField(target: Any, name: String): Any? {
-        val key = "${target.javaClass.name}#$name"
+        val key = MemberKey(target.javaClass.name, name)
         val field = when (val cached = fieldCache[key]) {
             ABSENT -> null
             is Field -> cached
@@ -36,6 +38,8 @@ internal object PolicyReflect {
         return runCatching { field.get(target) }.getOrNull()
     }
 
+    fun readBoolean(target: Any, name: String): Boolean? = readField(target, name) as? Boolean
+
     fun invokeBoolean(target: Any, name: String): Boolean? =
         invokeMethod(target, name) as? Boolean
 
@@ -43,7 +47,7 @@ internal object PolicyReflect {
         (invokeMethod(target, name) as? Number)?.toFloat()
 
     private fun invokeMethod(target: Any, name: String): Any? {
-        val key = "${target.javaClass.name}#$name"
+        val key = MemberKey(target.javaClass.name, name)
         val method = when (val cached = methodCache[key]) {
             ABSENT -> null
             is Method -> cached

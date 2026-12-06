@@ -7,9 +7,8 @@ import android.util.Log
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.hookConstructors
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.log
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.readField
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.WeakInstanceRegistry
 import io.github.libxposed.api.XposedInterface
-import java.lang.ref.WeakReference
-import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * 基于 AOSP `DarkIconDispatcherImpl` 的配色适配基类。
@@ -43,7 +42,7 @@ abstract class DarkIconDispatcherRingColorScheme(
     private val handler: Handler by lazy { Handler(Looper.getMainLooper()) }
 
     /** 已捕获的状态栏明暗分发器（弱引用，避免影响 SystemUI 回收） */
-    private val dispatchers = CopyOnWriteArrayList<WeakReference<Any>>()
+    private val dispatchers = WeakInstanceRegistry()
 
     /** 上一次计算出的背景明暗，用于只在变化时回调 */
     private var lastDarkBackground: Boolean? = null
@@ -66,7 +65,7 @@ abstract class DarkIconDispatcherRingColorScheme(
         this.onChanged = onChanged
 
         hookConstructors(xposed, hostClassLoader, DARK_ICON_DISPATCHER, TAG) { dispatcher ->
-            dispatchers.add(WeakReference(dispatcher))
+            dispatchers.add(dispatcher)
             logMsg(Log.INFO, "captured dark icon dispatcher: ${dispatcher.javaClass.name}")
         }
 
@@ -129,20 +128,11 @@ abstract class DarkIconDispatcherRingColorScheme(
      * 读取背景明暗。多个显示器各有一个分发器，取第一个能读到强度的实例
      * （主显示器最先构造）。返回 null 表示暂无可判断的实例。
      */
-    private fun readDarkBackground(): Boolean? {
-        val iterator = dispatchers.iterator()
-        while (iterator.hasNext()) {
-            val dispatcher = iterator.next().get()
-            if (dispatcher == null) {
-                iterator.remove()
-                continue
-            }
-            val intensity = (readField(dispatcher, FIELD_DARK_INTENSITY) as? Number)?.toFloat()
-                ?: continue
-            // darkIntensity 高 = 图标变深 = 背景为浅色
-            return intensity <= LIGHT_BACKGROUND_THRESHOLD
-        }
-        return null
+    private fun readDarkBackground(): Boolean? = dispatchers.firstLive { dispatcher ->
+        val intensity = (readField(dispatcher, FIELD_DARK_INTENSITY) as? Number)?.toFloat()
+            ?: return@firstLive null
+        // darkIntensity 高 = 图标变深 = 背景为浅色
+        intensity <= LIGHT_BACKGROUND_THRESHOLD
     }
 
     private fun logMsg(priority: Int, message: String, t: Throwable? = null) =

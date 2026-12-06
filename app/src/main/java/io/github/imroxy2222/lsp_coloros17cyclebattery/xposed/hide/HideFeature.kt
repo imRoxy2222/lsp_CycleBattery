@@ -36,10 +36,13 @@ object HideFeatures {
         summary = "隐藏状态栏右侧的系统电量图标与百分比（电量环已显示电量）",
     )
 
+    private val hyperOsFeatures = listOf(HYPEROS_BATTERY_ICON)
+    private val colorOsFeatures = listOf(COLOROS_CHARGING_ICON)
+
     /** 当前机型可用的隐藏功能；未适配机型返回空列表 */
     fun forDevice(): List<HideFeature> = when {
-        BatteryConfig.isHyperOSDevice() -> listOf(HYPEROS_BATTERY_ICON)
-        BatteryConfig.isColorOSDevice() -> listOf(COLOROS_CHARGING_ICON)
+        BatteryConfig.isHyperOSDevice() -> hyperOsFeatures
+        BatteryConfig.isColorOSDevice() -> colorOsFeatures
         else -> emptyList()
     }
 }

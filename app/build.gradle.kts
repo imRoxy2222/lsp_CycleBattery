@@ -31,9 +31,9 @@ abstract class CommitCountValueSource : ValueSource<Int, CommitCountParameters> 
             .directory(File(parameters.projectDir.get()))
             .redirectErrorStream(true)
             .start()
-        val output = process.inputStream.bufferedReader().readText().trim()
-        process.waitFor()
-        output.toIntOrNull() ?: 1
+        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+        val exitCode = process.waitFor()
+        if (exitCode == 0) output.toIntOrNull() ?: 1 else 1
     } catch (_: Throwable) {
         1
     }
@@ -54,6 +54,11 @@ interface VersionNameParameters : ValueSourceParameters {
 }
 
 abstract class VersionNameValueSource : ValueSource<String, VersionNameParameters> {
+
+    private companion object {
+        val SEMANTIC_VERSION = Regex("^[0-9]+(\\.[0-9]+)+$")
+    }
+
     override fun obtain(): String = try {
         val process = ProcessBuilder(
             "git", "describe", "--tags", "--abbrev=0", "--match", "[0-9]*.[0-9]*-[0-9]*"
@@ -61,10 +66,10 @@ abstract class VersionNameValueSource : ValueSource<String, VersionNameParameter
             .directory(File(parameters.projectDir.get()))
             .redirectErrorStream(true)
             .start()
-        val output = process.inputStream.bufferedReader().readText().trim()
+        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
         val exitCode = process.waitFor()
         val version = output.substringBeforeLast('-')
-        if (exitCode == 0 && Regex("""^[0-9]+(\.[0-9]+)+$""").matches(version)) version else "0.0"
+        if (exitCode == 0 && SEMANTIC_VERSION.matches(version)) version else "0.0"
     } catch (_: Throwable) {
         "0.0"
     }

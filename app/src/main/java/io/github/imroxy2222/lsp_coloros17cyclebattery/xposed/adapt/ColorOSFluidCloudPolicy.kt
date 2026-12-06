@@ -1,15 +1,10 @@
 package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt
 
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.AdaptFeatures
-import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.RingVisibilityPolicy
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.hookConstructors
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.readField
 import io.github.libxposed.api.XposedInterface
-import java.lang.ref.WeakReference
-import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * ColorOS 15/16/17（OPPO / OnePlus / realme）流体云适配。
@@ -27,7 +22,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * 通过 Hook 构造函数捕获控制器实例，主线程定时轮询，只在状态变化时回调。
  * 任何一步失败都静默降级为“不隐藏”，兼容没有这些类的 ColorOS 版本。
  */
-class ColorOSFluidCloudPolicy : RingVisibilityPolicy {
+class ColorOSFluidCloudPolicy : PollingRingVisibilityPolicy(POLL_INTERVAL_MS) {
 
     companion object {
         private const val TAG = "CycleBattery"
@@ -44,72 +39,17 @@ class ColorOSFluidCloudPolicy : RingVisibilityPolicy {
 
     override val feature = AdaptFeatures.COLOROS_FLUID_CLOUD
 
-    private var onChanged: (() -> Unit)? = null
+    private val controllers = WeakInstanceRegistry()
 
-    private val handler: Handler by lazy { Handler(Looper.getMainLooper()) }
-
-    /** 已捕获的胶囊控制器（弱引用，避免影响 SystemUI 回收） */
-    private val controllers = CopyOnWriteArrayList<WeakReference<Any>>()
-
-    /** 上一次计算出的隐藏状态，用于只在变化时回调 */
-    private var lastHidden: Boolean = false
-
-    private var attached: Boolean = false
-
-    override fun attach(
-        xposed: XposedInterface,
-        hostClassLoader: ClassLoader,
-        onChanged: () -> Unit,
-    ) {
-        if (attached) return
-        attached = true
-        this.onChanged = onChanged
-
+    override fun attachPolicy(xposed: XposedInterface, hostClassLoader: ClassLoader) {
         hookConstructors(xposed, hostClassLoader, CAPSULE_CONTAINER_CONTROLLER, TAG) { controller ->
-            controllers.add(WeakReference(controller))
-            log(Log.INFO, "captured capsule controller: ${controller.javaClass.name}")
-        }
-
-        runCatching { handler.postDelayed(pollRunnable, POLL_INTERVAL_MS) }
-            .onFailure { log(Log.WARN, "start polling failed", it) }
-    }
-
-    override fun shouldHide(): Boolean = readHiddenState()
-
-    /** 轮询读取胶囊占位宽度，仅在变化时通知 MainHook */
-    private val pollRunnable = object : Runnable {
-        override fun run() {
-            try {
-                val hidden = readHiddenState()
-                if (hidden != lastHidden) {
-                    lastHidden = hidden
-                    log(Log.INFO, "fluid cloud placeholder changed, hide ring = $hidden")
-                    onChanged?.invoke()
-                }
-            } catch (_: Throwable) {
-                // 轮询内部任何异常都不能影响 SystemUI
-            }
-            try {
-                handler.postDelayed(this, POLL_INTERVAL_MS)
-            } catch (_: Throwable) {
-            }
+            controllers.add(controller)
+            logPolicy(Log.INFO, "captured capsule controller: ${controller.javaClass.name}")
         }
     }
 
-    private fun readHiddenState(): Boolean {
-        val iterator = controllers.iterator()
-        while (iterator.hasNext()) {
-            val controller = iterator.next().get()
-            if (controller == null) {
-                iterator.remove()
-                continue
-            }
-            val widths = readField(controller, CAPSULE_WIDTH_MAP) as? Map<*, *> ?: continue
-            if (widths.values.any { it is Int && it > 0 }) return true
-        }
-        return false
+    override fun readHiddenState(): Boolean = controllers.anyLive { controller ->
+        val widths = readField(controller, CAPSULE_WIDTH_MAP) as? Map<*, *>
+        widths?.values?.any { it is Int && it > 0 } == true
     }
-
-    private fun log(priority: Int, message: String, t: Throwable? = null) =
-        PolicyReflect.log(TAG, priority, "$name: $message", t)
 }

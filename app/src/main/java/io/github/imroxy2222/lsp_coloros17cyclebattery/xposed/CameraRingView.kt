@@ -11,7 +11,7 @@ import android.graphics.RectF
 import android.os.BatteryManager
 import android.os.Build
 import android.view.View
-import kotlin.math.roundToInt
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.BatteryConfig
 
 /**
  * 摄像头环形电量 View（Kotlin 实现）。
@@ -33,43 +33,43 @@ class CameraRingView(context: Context) : View(context) {
 
     // ---- 用户配置（volatile，由 MainHook 线程推送） ----
     @Volatile
-    private var sizeDp = 60f
+    private var sizeDp = BatteryConfig.DEFAULT_SIZE_DP
 
     @Volatile
-    private var offsetXDp = 0f
+    private var offsetXDp = BatteryConfig.DEFAULT_OFFSET_X_DP
 
     @Volatile
-    private var offsetYDp = 0f
+    private var offsetYDp = BatteryConfig.DEFAULT_OFFSET_Y_DP
 
     @Volatile
-    private var strokeWidthDp = 2.5f
+    private var strokeWidthDp = BatteryConfig.DEFAULT_STROKE_DP
 
     @Volatile
-    private var colorNormal = 0xFFFFFFFF.toInt()
+    private var colorNormal = BatteryConfig.DEFAULT_COLOR_NORMAL
 
     /** 深色背景下的普通色，仅配色适配机型使用 */
     @Volatile
-    private var colorNormalDark = 0xFFFFFFFF.toInt()
+    private var colorNormalDark = BatteryConfig.DEFAULT_COLOR_NORMAL_DARK
 
     @Volatile
-    private var colorCharging = 0xFF34C759.toInt()
+    private var colorCharging = BatteryConfig.DEFAULT_COLOR_CHARGING
 
     @Volatile
-    private var colorLow = 0xFFFF3B30.toInt()
+    private var colorLow = BatteryConfig.DEFAULT_COLOR_LOW
 
     /** 省电模式色，仅配色适配机型使用 */
     @Volatile
-    private var colorPowerSave = 0xFFFFAC26.toInt()
+    private var colorPowerSave = BatteryConfig.DEFAULT_COLOR_POWER_SAVE
 
     @Volatile
-    private var colorTrack = 0x1F000000
+    private var colorTrack = BatteryConfig.DEFAULT_COLOR_TRACK
 
     /** 深色背景下的轨道色，仅配色适配机型使用 */
     @Volatile
-    private var colorTrackDark = 0x1EFFFFFF
+    private var colorTrackDark = BatteryConfig.DEFAULT_COLOR_TRACK_DARK
 
     @Volatile
-    private var lowLevelThreshold = 20
+    private var lowLevelThreshold = BatteryConfig.DEFAULT_LOW_LEVEL
 
     // ---- 配色环境：由机型配色适配（xposed.colorscheme）推送 ----
     /** 环所在区域（状态栏/额头）背景是否为深色 */
@@ -219,7 +219,11 @@ class CameraRingView(context: Context) : View(context) {
         try {
             val raw = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
             val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
-            level = if (raw >= 0 && scale > 0) (raw * 100f / scale).roundToInt() else raw
+            level = if (raw >= 0 && scale > 0) {
+                (raw * 100 + scale / 2) / scale
+            } else {
+                raw
+            }
             charging = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
             postInvalidate()
         } catch (_: Throwable) {
@@ -235,10 +239,12 @@ class CameraRingView(context: Context) : View(context) {
     }
 
     private fun drawRing(canvas: Canvas) {
+        val batteryLevel = level
+        val isCharging = charging
         // 全屏沉浸式、机型策略（如流体云）要求隐藏、横屏或电量未知时不绘制
         if (topAppHidesStatusBar || policyHidden) return
         if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) return
-        if (level < 0 || width == 0 || height == 0) return
+        if (batteryLevel < 0 || width == 0 || height == 0) return
 
         val density = resources.displayMetrics.density
         // 窗口由 MainHook 定位并缩放到切孔中心，直接使用窗口中心绘制
@@ -248,10 +254,10 @@ class CameraRingView(context: Context) : View(context) {
         val radius = (sizeDp * density / 2f - stroke / 2f).coerceAtLeast(1f)
 
         val color = when {
-            charging -> colorCharging
+            isCharging -> colorCharging
             // 省电模式优先于低电量（仿 Flyme：充电 > 省电 > 低电量 > 普通）
             powerSaveMode -> colorPowerSave
-            level <= lowLevelThreshold -> colorLow
+            batteryLevel <= lowLevelThreshold -> colorLow
             darkBackground -> colorNormalDark
             else -> colorNormal
         }
@@ -261,13 +267,13 @@ class CameraRingView(context: Context) : View(context) {
         // 轨道：未充电部分绘制为灰色整圆（仿 Flyme），进度弧覆盖在上方
         trackPaint.strokeWidth = stroke
         trackPaint.color = if (darkBackground) colorTrackDark else colorTrack
-        if (level < 100) {
+        if (batteryLevel < 100) {
             canvas.drawCircle(cx, cy, radius, trackPaint)
         }
 
         // 进度环：从顶部顺时针，level * 3.6 度
         levelPaint.strokeWidth = stroke
         levelPaint.color = color
-        canvas.drawArc(ringRect, -90f, level.coerceIn(0, 100) * 3.6f, false, levelPaint)
+        canvas.drawArc(ringRect, -90f, batteryLevel.coerceIn(0, 100) * 3.6f, false, levelPaint)
     }
 }

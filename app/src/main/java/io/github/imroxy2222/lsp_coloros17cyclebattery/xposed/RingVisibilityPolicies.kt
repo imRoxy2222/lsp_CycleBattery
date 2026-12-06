@@ -1,6 +1,5 @@
 package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed
 
-import android.os.Build
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.ColorOSFluidCloudPolicy
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.ColorOSShadePolicy
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.HyperOSIslandPolicy
@@ -15,30 +14,19 @@ import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.HyperOSShadeP
  */
 object RingVisibilityPolicies {
 
-    private val COLOROS_BRANDS = setOf("oppo", "oneplus", "realme", "oplus")
+    fun forDevice(): List<RingVisibilityPolicy> = when {
+        BatteryConfig.isColorOSDevice() -> listOf(
+            ColorOSFluidCloudPolicy(),
+            ColorOSShadePolicy(),
+        )
 
-    private val HYPEROS_BRANDS = setOf("xiaomi", "redmi", "poco")
+        BatteryConfig.isHyperOSDevice() -> listOf(
+            HyperOSShadePolicy(),
+            HyperOSIslandPolicy(),
+        )
 
-    fun forDevice(): List<RingVisibilityPolicy> {
-        val brand = Build.BRAND.orEmpty().lowercase()
-        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
-        val isColorOS = brand in COLOROS_BRANDS || manufacturer in COLOROS_BRANDS
-        val isHyperOS = brand in HYPEROS_BRANDS || manufacturer in HYPEROS_BRANDS
-
-        return when {
-            isColorOS -> listOf(
-                ColorOSFluidCloudPolicy(),
-                ColorOSShadePolicy(),
-            )
-
-            isHyperOS -> listOf(
-                HyperOSShadePolicy(),
-                HyperOSIslandPolicy(),
-            )
-
-            // ==== 其他机型适配入口 ====
-            // 例：listOf(MyDeviceCapsulePolicy())
-            else -> emptyList()
-        }
+        // ==== 其他机型适配入口 ====
+        // 例：listOf(MyDeviceCapsulePolicy())
+        else -> emptyList()
     }
 }

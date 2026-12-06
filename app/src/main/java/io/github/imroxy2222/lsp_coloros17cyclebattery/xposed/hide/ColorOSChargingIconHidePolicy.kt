@@ -40,7 +40,7 @@ class ColorOSChargingIconHidePolicy : StatusBarHidePolicy {
 
     override val feature: HideFeature = HideFeatures.COLOROS_CHARGING_ICON
 
-    private var isEnabled: (() -> Boolean)? = null
+    private lateinit var isEnabled: () -> Boolean
 
     private var attached: Boolean = false
 
@@ -91,7 +91,7 @@ class ColorOSChargingIconHidePolicy : StatusBarHidePolicy {
                             if (icon != null) {
                                 val chargeVisible = readChargeVisible(chain.getArg(2))
                                 track(icon, chargeVisible)
-                                applyVisibility(icon, chargeVisible, isEnabled?.invoke() == true)
+                                applyVisibility(icon, chargeVisible, isEnabled())
                             }
                         } catch (t: Throwable) {
                             // 隐藏逻辑异常不能影响宿主充电图标刷新
@@ -105,7 +105,7 @@ class ColorOSChargingIconHidePolicy : StatusBarHidePolicy {
     }
 
     override fun onToggleChanged() {
-        val enabled = isEnabled?.invoke() == true
+        val enabled = isEnabled()
         log(Log.INFO, "onToggleChanged: enabled=$enabled")
         // CopyOnWriteArrayList 的迭代器不支持 remove，用快照遍历 + 显式移除
         tracked.toList().forEach { entry ->
@@ -144,7 +144,7 @@ class ColorOSChargingIconHidePolicy : StatusBarHidePolicy {
     private fun readChargeVisible(chargeIcon: Any?): Boolean {
         if (chargeIcon == null) return false
         return PolicyReflect.invokeBoolean(chargeIcon, CHARGE_VISIBLE)
-            ?: PolicyReflect.readField(chargeIcon, CHARGE_VISIBLE) as? Boolean
+            ?: PolicyReflect.readBoolean(chargeIcon, CHARGE_VISIBLE)
             ?: false
     }
 

@@ -2,6 +2,7 @@ package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed
 
 import android.content.SharedPreferences
 import android.os.Build
+import java.util.Locale
 
 /**
  * 环形电量配置键与默认值。
@@ -40,6 +41,25 @@ object BatteryConfig {
      */
     const val KEY_RESTART_SYSTEMUI = "restart_systemui"
 
+    private val OVERLAY_KEYS = setOf(
+        KEY_ENABLED,
+        KEY_SIZE_DP,
+        KEY_OFFSET_X_DP,
+        KEY_OFFSET_Y_DP,
+        KEY_STROKE_DP,
+        KEY_COLOR_NORMAL,
+        KEY_COLOR_NORMAL_DARK,
+        KEY_COLOR_CHARGING,
+        KEY_COLOR_LOW,
+        KEY_COLOR_POWER_SAVE,
+        KEY_COLOR_TRACK,
+        KEY_COLOR_TRACK_DARK,
+        KEY_LOW_LEVEL,
+    )
+
+    /** 该配置键变化时是否需要重新同步电量环悬浮窗；null 表示配置被清空。 */
+    fun affectsOverlay(key: String?): Boolean = key == null || key in OVERLAY_KEYS
+
     const val DEFAULT_ENABLED = true
     const val DEFAULT_SIZE_DP = 27f
     const val DEFAULT_OFFSET_X_DP = 0f
@@ -75,57 +95,50 @@ object BatteryConfig {
     /** Flyme 系厂商 */
     private val FLYME_BRANDS = setOf("meizu")
 
-    /** 已具备配色适配能力的厂商（与 xposed.colorscheme 注册表保持一致） */
-    private val COLOR_SCHEME_BRANDS = COLOROS_BRANDS + FLYME_BRANDS
-
     /** 小米系厂商 */
     private val XIAOMI_BRANDS = setOf("xiaomi", "redmi", "poco")
 
     /** vivo 系厂商 */
     private val VIVO_BRANDS = setOf("vivo", "iqoo")
 
+    /** Build 字段在进程生命周期内不会变化，机型识别结果只需计算一次。 */
+    private val deviceBrand: DeviceBrand by lazy(::detectDeviceBrand)
+
     /** 当前系统的 OS 名称，用于“未适配”提示（如 ColorOS / Flyme / HyperOS / OriginOS） */
-    fun systemOsName(): String {
-        val brand = Build.BRAND.orEmpty().lowercase()
-        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
-        return when {
-            brand in COLOROS_BRANDS || manufacturer in COLOROS_BRANDS -> "ColorOS"
-            brand in FLYME_BRANDS || manufacturer in FLYME_BRANDS -> "Flyme"
-            brand in XIAOMI_BRANDS || manufacturer in XIAOMI_BRANDS -> "HyperOS"
-            brand in VIVO_BRANDS || manufacturer in VIVO_BRANDS -> "OriginOS"
-            else -> "Android"
-        }
+    fun systemOsName(): String = when (deviceBrand) {
+        DeviceBrand.COLOROS -> "ColorOS"
+        DeviceBrand.FLYME -> "Flyme"
+        DeviceBrand.HYPEROS -> "HyperOS"
+        DeviceBrand.VIVO -> "OriginOS"
+        DeviceBrand.OTHER -> "Android"
     }
 
     /** 当前是否为 ColorOS 系设备 */
-    fun isColorOSDevice(): Boolean {
-        val brand = Build.BRAND.orEmpty().lowercase()
-        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
-        return brand in COLOROS_BRANDS || manufacturer in COLOROS_BRANDS
-    }
+    fun isColorOSDevice(): Boolean = deviceBrand == DeviceBrand.COLOROS
 
     /** 当前是否为 Flyme（魅族）设备 */
-    fun isFlymeDevice(): Boolean {
-        val brand = Build.BRAND.orEmpty().lowercase()
-        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
-        return brand in FLYME_BRANDS || manufacturer in FLYME_BRANDS
-    }
+    fun isFlymeDevice(): Boolean = deviceBrand == DeviceBrand.FLYME
 
     /**
      * 当前机型是否已适配配色（浅色/深色背景两套颜色 + 省电模式色）。
      * 供模块 App 决定配置界面是否显示扩展颜色项，不依赖宿主 / libxposed 类。
      */
-    fun isRingColorAdapted(): Boolean {
-        val brand = Build.BRAND.orEmpty().lowercase()
-        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
-        return brand in COLOR_SCHEME_BRANDS || manufacturer in COLOR_SCHEME_BRANDS
-    }
+    fun isRingColorAdapted(): Boolean =
+        deviceBrand == DeviceBrand.COLOROS || deviceBrand == DeviceBrand.FLYME
 
     /** 当前是否为 HyperOS（小米系）设备 */
-    fun isHyperOSDevice(): Boolean {
-        val brand = Build.BRAND.orEmpty().lowercase()
-        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
-        return brand in XIAOMI_BRANDS || manufacturer in XIAOMI_BRANDS
+    fun isHyperOSDevice(): Boolean = deviceBrand == DeviceBrand.HYPEROS
+
+    private fun detectDeviceBrand(): DeviceBrand {
+        val brand = Build.BRAND.orEmpty().lowercase(Locale.ROOT)
+        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase(Locale.ROOT)
+        return when {
+            brand in COLOROS_BRANDS || manufacturer in COLOROS_BRANDS -> DeviceBrand.COLOROS
+            brand in FLYME_BRANDS || manufacturer in FLYME_BRANDS -> DeviceBrand.FLYME
+            brand in XIAOMI_BRANDS || manufacturer in XIAOMI_BRANDS -> DeviceBrand.HYPEROS
+            brand in VIVO_BRANDS || manufacturer in VIVO_BRANDS -> DeviceBrand.VIVO
+            else -> DeviceBrand.OTHER
+        }
     }
 
     /**
@@ -186,7 +199,9 @@ object BatteryConfig {
         val hideBatteryIcon: Boolean = DEFAULT_HIDE_BATTERY_ICON,
     )
 
-    fun defaults(): Cfg = Cfg()
+    private val defaultConfig = Cfg()
+
+    fun defaults(): Cfg = defaultConfig
 
     fun read(prefs: SharedPreferences): Cfg = Cfg(
         enabled = prefs.getBoolean(KEY_ENABLED, DEFAULT_ENABLED),
@@ -221,6 +236,15 @@ object BatteryConfig {
         KEY_HIDE_BATTERY_ICON -> cfg.copy(hideBatteryIcon = enabled)
         else -> cfg
     }
+}
+
+/** 模块支持的机型大类；用于统一界面展示、策略注册与 Hook 判断。 */
+internal enum class DeviceBrand {
+    COLOROS,
+    FLYME,
+    HYPEROS,
+    VIVO,
+    OTHER,
 }
 
 /**

@@ -1,17 +1,12 @@
 package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt
 
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.AdaptFeatures
-import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.RingVisibilityPolicy
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.hookConstructors
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.invokeBoolean
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.invokeFloat
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.readField
 import io.github.libxposed.api.XposedInterface
-import java.lang.ref.WeakReference
-import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * ColorOS 状态栏下拉（通知中心 / 控制中心）适配。
@@ -24,7 +19,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * 通过 Hook 构造函数捕获上述实例，主线程定时轮询，只在状态变化时回调。
  */
-class ColorOSShadePolicy : RingVisibilityPolicy {
+class ColorOSShadePolicy : PollingRingVisibilityPolicy(POLL_INTERVAL_MS) {
 
     companion object {
         private const val TAG = "CycleBattery"
@@ -45,88 +40,26 @@ class ColorOSShadePolicy : RingVisibilityPolicy {
 
     override val feature = AdaptFeatures.COLOROS_SHADE
 
-    private var onChanged: (() -> Unit)? = null
+    private val panels = WeakInstanceRegistry()
+    private val separateQsManagers = WeakInstanceRegistry()
 
-    private val handler: Handler by lazy { Handler(Looper.getMainLooper()) }
-
-    /** 已捕获的面板控制器（弱引用，避免影响 SystemUI 回收） */
-    private val panels = CopyOnWriteArrayList<WeakReference<Any>>()
-
-    /** 已捕获的分离式控制中心管理器（弱引用） */
-    private val separateQsManagers = CopyOnWriteArrayList<WeakReference<Any>>()
-
-    /** 上一次计算出的隐藏状态，用于只在变化时回调 */
-    private var lastHidden: Boolean = false
-
-    private var attached: Boolean = false
-
-    override fun attach(
-        xposed: XposedInterface,
-        hostClassLoader: ClassLoader,
-        onChanged: () -> Unit,
-    ) {
-        if (attached) return
-        attached = true
-        this.onChanged = onChanged
-
+    override fun attachPolicy(xposed: XposedInterface, hostClassLoader: ClassLoader) {
         hookConstructors(xposed, hostClassLoader, PANEL_VIEW_CONTROLLER, TAG) { panel ->
-            panels.add(WeakReference(panel))
-            log(Log.INFO, "captured: ${panel.javaClass.name}")
+            panels.add(panel)
+            logPolicy(Log.INFO, "captured: ${panel.javaClass.name}")
         }
         hookConstructors(xposed, hostClassLoader, SEPARATE_QS_MANAGER, TAG) { manager ->
-            separateQsManagers.add(WeakReference(manager))
-            log(Log.INFO, "captured: ${manager.javaClass.name}")
-        }
-
-        runCatching { handler.postDelayed(pollRunnable, POLL_INTERVAL_MS) }
-            .onFailure { log(Log.WARN, "start polling failed", it) }
-    }
-
-    override fun shouldHide(): Boolean = readHiddenState()
-
-    /** 轮询面板展开状态，仅在变化时通知 MainHook */
-    private val pollRunnable = object : Runnable {
-        override fun run() {
-            try {
-                val hidden = readHiddenState()
-                if (hidden != lastHidden) {
-                    lastHidden = hidden
-                    log(Log.INFO, "shade expanded changed, hide ring = $hidden")
-                    onChanged?.invoke()
-                }
-            } catch (_: Throwable) {
-                // 轮询内部任何异常都不能影响 SystemUI
-            }
-            try {
-                handler.postDelayed(this, POLL_INTERVAL_MS)
-            } catch (_: Throwable) {
-            }
+            separateQsManagers.add(manager)
+            logPolicy(Log.INFO, "captured: ${manager.javaClass.name}")
         }
     }
 
-    private fun readHiddenState(): Boolean {
-        val panelIterator = panels.iterator()
-        while (panelIterator.hasNext()) {
-            val panel = panelIterator.next().get()
-            if (panel == null) {
-                panelIterator.remove()
-                continue
-            }
-            if (readExpanded(panel)) return true
+    override fun readHiddenState(): Boolean {
+        if (panels.anyLive(::readExpanded)) return true
+        return separateQsManagers.anyLive { manager ->
+            invokeBoolean(manager, "isQsVisible") == true ||
+                invokeBoolean(manager, "isFullyExpanded") == true
         }
-
-        // 右侧下滑：ColorOS 分离式控制中心
-        val qsIterator = separateQsManagers.iterator()
-        while (qsIterator.hasNext()) {
-            val manager = qsIterator.next().get()
-            if (manager == null) {
-                qsIterator.remove()
-                continue
-            }
-            if (invokeBoolean(manager, "isQsVisible") == true) return true
-            if (invokeBoolean(manager, "isFullyExpanded") == true) return true
-        }
-        return false
     }
 
     private fun readExpanded(panel: Any): Boolean {
@@ -141,7 +74,4 @@ class ColorOSShadePolicy : RingVisibilityPolicy {
         val fraction = invokeFloat(panel, "getExpandedFraction") ?: 0f
         return fraction > MIN_VISIBLE_FRACTION
     }
-
-    private fun log(priority: Int, message: String, t: Throwable? = null) =
-        PolicyReflect.log(TAG, priority, "$name: $message", t)
 }

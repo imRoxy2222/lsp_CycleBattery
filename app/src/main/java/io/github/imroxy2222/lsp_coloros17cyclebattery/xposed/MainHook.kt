@@ -1,10 +1,10 @@
 package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed
 
+import android.annotation.SuppressLint
 import android.app.Application
 import android.app.Instrumentation
 import android.content.Context
 import android.content.SharedPreferences
-import android.annotation.SuppressLint
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
@@ -72,6 +72,14 @@ class MainHook : XposedModule() {
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+
     /** 模块 dex 中的 CameraRingView 类及其反射方法（加载时解析一次） */
     private var ringViewClass: Class<*>? = null
     private var ringApplyConfig: Method? = null
@@ -96,7 +104,9 @@ class MainHook : XposedModule() {
             Process.killProcess(Process.myPid())
             return@OnSharedPreferenceChangeListener
         }
-        appContext?.let(::syncOverlay)
+        if (BatteryConfig.affectsOverlay(key)) {
+            appContext?.let(::syncOverlay)
+        }
         refreshHidePolicies(key)
     }
 
@@ -247,6 +257,7 @@ class MainHook : XposedModule() {
      * 推送该回调，先放行宿主原有逻辑，再把状态推送给 CameraRingView。
      * 失败仅影响"全屏时隐藏电量环"这一增强功能，不影响主体功能。
      */
+    @SuppressLint("PrivateApi")
     private fun hookCommandQueueTopAppHides() {
         try {
             val cl = hostClassLoader
@@ -285,7 +296,7 @@ class MainHook : XposedModule() {
 
     /** 把全屏状态推送到当前悬浮窗（切回主线程） */
     private fun pushFullscreenState(hides: Boolean) {
-        mainHandler.post { overlayView?.let { applyFullscreenState(it, hides) } }
+        runOnMain { overlayView?.let { applyFullscreenState(it, hides) } }
     }
 
     /** 悬浮窗（重新）创建时回放最近一次全屏状态 */
@@ -322,11 +333,7 @@ class MainHook : XposedModule() {
 
     /** 策略状态可能变化：切回主线程重算并推送给悬浮窗 */
     private fun refreshPolicyHiddenState() {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            pushPolicyHiddenState()
-        } else {
-            mainHandler.post { pushPolicyHiddenState() }
-        }
+        runOnMain { pushPolicyHiddenState() }
     }
 
     private fun pushPolicyHiddenState() {
@@ -386,11 +393,7 @@ class MainHook : XposedModule() {
 
     /** 配色环境可能变化：切回主线程重算并推送给悬浮窗 */
     private fun refreshColorEnvironment() {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            pushColorEnvironment()
-        } else {
-            mainHandler.post { pushColorEnvironment() }
-        }
+        runOnMain { pushColorEnvironment() }
     }
 
     private fun pushColorEnvironment() {
@@ -437,7 +440,7 @@ class MainHook : XposedModule() {
                 runCatching {
                     policy.attach(this, hostClassLoader) {
                         runCatching {
-                            BatteryConfig.isHideEnabled(readCfg(), policy.feature.key)
+                            prefs.getBoolean(policy.feature.key, false)
                         }.getOrDefault(false)
                     }
                 }
@@ -452,8 +455,8 @@ class MainHook : XposedModule() {
 
     /** 开关变化：切回主线程让对应策略立即恢复 / 重新隐藏已捕获的控件 */
     private fun refreshHidePolicies(changedKey: String?) {
-        if (hidePolicies.none { it.feature.key == changedKey }) return
-        mainHandler.post {
+        if (changedKey != null && hidePolicies.none { it.feature.key == changedKey }) return
+        runOnMain {
             hidePolicies.forEach { policy ->
                 runCatching { policy.onToggleChanged() }
                     .onFailure {
@@ -477,7 +480,7 @@ class MainHook : XposedModule() {
 
     /** 按当前配置同步悬浮窗：开启则创建/更新，关闭则移除 */
     private fun syncOverlay(context: Context) {
-        mainHandler.post {
+        runOnMain {
             runCatching { syncOverlayInternal(context.applicationContext) }
                 .onFailure { log(Log.WARN, TAG, "sync overlay internal failed", it) }
         }
@@ -500,7 +503,7 @@ class MainHook : XposedModule() {
 
         overlayView?.let { view ->
             applyViewConfig(view, cfg)
-            updateOverlayLayout(ctx, view, cfg)
+            updateOverlayLayout(wm, view, cfg)
             return
         }
 
@@ -528,10 +531,13 @@ class MainHook : XposedModule() {
     }
 
     /** 配置变化后按最新的环大小/偏移重排小窗口 */
-    private fun updateOverlayLayout(ctx: Context, view: View, cfg: BatteryConfig.Cfg) {
+    private fun updateOverlayLayout(
+        wm: WindowManager,
+        view: View,
+        cfg: BatteryConfig.Cfg,
+    ) {
         try {
-            val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            wm.updateViewLayout(view, buildParams(ctx, cfg))
+            wm.updateViewLayout(view, buildParams(ctx = view.context, cfg = cfg))
         } catch (t: Throwable) {
             log(Log.WARN, TAG, "update overlay layout failed", t)
         }
@@ -568,7 +574,7 @@ class MainHook : XposedModule() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             title = "CycleBatteryRing"
-            gravity = Gravity.TOP or Gravity.LEFT
+            gravity = Gravity.TOP or Gravity.START
             x = (cx - sizePx / 2f).toInt()
             y = (cy - sizePx / 2f).toInt()
             // 允许进入摄像头切孔区域，且不被状态栏/导航栏 inset 推移
