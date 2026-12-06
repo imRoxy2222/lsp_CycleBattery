@@ -56,6 +56,24 @@ object BatteryConfig {
     /** 已具备配色适配能力的厂商（与 xposed.colorscheme 注册表保持一致） */
     private val COLOR_SCHEME_BRANDS = setOf("oppo", "oneplus", "realme", "oplus")
 
+    /** 小米系厂商 */
+    private val XIAOMI_BRANDS = setOf("xiaomi", "redmi", "poco")
+
+    /** vivo 系厂商 */
+    private val VIVO_BRANDS = setOf("vivo", "iqoo")
+
+    /** 当前系统的 OS 名称，用于“未适配”提示（如 ColorOS / HyperOS / OriginOS） */
+    fun systemOsName(): String {
+        val brand = Build.BRAND.orEmpty().lowercase()
+        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
+        return when {
+            brand in COLOR_SCHEME_BRANDS || manufacturer in COLOR_SCHEME_BRANDS -> "ColorOS"
+            brand in XIAOMI_BRANDS || manufacturer in XIAOMI_BRANDS -> "HyperOS"
+            brand in VIVO_BRANDS || manufacturer in VIVO_BRANDS -> "OriginOS"
+            else -> "Android"
+        }
+    }
+
     /**
      * 当前机型是否已适配配色（浅色/深色背景两套颜色 + 省电模式色）。
      * 供模块 App 决定配置界面是否显示扩展颜色项，不依赖宿主 / libxposed 类。

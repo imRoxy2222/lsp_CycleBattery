@@ -180,6 +180,7 @@ fun SettingsScreen() {
     var showResetColors by remember { mutableStateOf(false) }
     // 仅配色适配机型（如 ColorOS）提供 深色背景 / 省电模式 扩展颜色
     val colorAdapted = remember { BatteryConfig.isRingColorAdapted() }
+    val systemOs = remember { BatteryConfig.systemOsName() }
     // 水平偏移是相对摄像头切孔中心的微调；ROM 未上报切孔时会回退到屏幕中央，
     // 因此把可调范围按屏幕宽度放宽，保证角落打孔也能手动对齐。
     val screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat()
@@ -366,8 +367,8 @@ fun SettingsScreen() {
                     }
                 }
 
+                SectionTitle("状态颜色 · 高级（深色）")
                 if (colorAdapted) {
-                    SectionTitle("状态颜色 · 高级（深色）")
                     Card(modifier = Modifier.fillMaxWidth()) {
                         ColorRow(
                             label = "普通状态（深色背景）",
@@ -385,6 +386,29 @@ fun SettingsScreen() {
                             commit { it.putInt(BatteryConfig.KEY_COLOR_TRACK_DARK, c) }
                         }
                     }
+                } else {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        insideMargin = PaddingValues(0.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                        ) {
+                            Text(
+                                text = "当前系统 $systemOs 未适配环形电量自动变色",
+                                style = MiuixTheme.textStyles.body1,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "深色背景下的普通色与轨道色不会自动切换，基础颜色仍可正常使用。",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onBackgroundVariant,
+                            )
+                        }
+                    }
                 }
 
                 TextButton(
@@ -400,7 +424,7 @@ fun SettingsScreen() {
                 )
                 TipCard(
                     title = "高级（深色）",
-                    detail = "高级（深色）需单独适配，能看见就是适配了，没效果就是适配失效了。",
+                    detail = "高级（深色）中的颜色项只对已适配系统开放；未适配时只会显示提示，深色背景下的颜色不会自动切换。",
                 )
                 TipCard(
                     title = "颜色 HEX 值",
