@@ -101,8 +101,9 @@ HyperOS 目前没有隐藏系统电池图标的设置项，会同时显示系统
 
 ## 环境要求
 
-- Android 15+（minSdk 35）
+- Android 8.1+（minSdk 27）
 - LSPosed 框架（libxposed API 102）
+- Android 8.1/9 没有切孔查询 API，摄像头不在中间时需手动调整水平偏移
 - 作用域：系统界面（`com.android.systemui`，已静态锁定，无需手动勾选）
 
 > HyperOS 早期版本曾因全屏透明窗口忽略 `FLAG_NOT_TOUCHABLE` 导致触摸失效，
@@ -156,7 +157,7 @@ class MyDeviceCapsulePolicy : RingVisibilityPolicy {
 | Kotlin | 2.5.0 |
 | Compose BOM | 2026.12.00 |
 | compileSdk / targetSdk | 37.2 / 37 |
-| minSdk | 35 |
+| minSdk | 27 |
 | libxposed API / service | 102.0.0 |
 
 ```bash

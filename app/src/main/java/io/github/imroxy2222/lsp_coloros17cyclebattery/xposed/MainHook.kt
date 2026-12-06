@@ -4,14 +4,12 @@ import android.app.Application
 import android.app.Instrumentation
 import android.content.Context
 import android.content.SharedPreferences
+import android.annotation.SuppressLint
 import android.graphics.PixelFormat
-import android.graphics.Rect
-import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.view.Display
-import android.view.DisplayCutout
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -19,6 +17,7 @@ import dalvik.system.PathClassLoader
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.colorscheme.RingColorEnvironment
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.colorscheme.RingColorScheme
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.colorscheme.RingColorSchemes
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.compat.CutoutCompat
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
@@ -119,6 +118,8 @@ class MainHook : XposedModule() {
         log(Log.INFO, TAG, "module loaded, process=${param.processName}")
     }
 
+    // defaultClassLoader 是 libxposed 提供的宿主类加载器，Lint 误判为 Android 29 API
+    @SuppressLint("NewApi")
     override fun onPackageLoaded(param: PackageLoadedParam) {
         super.onPackageLoaded(param)
         if (param.packageName != TARGET_PACKAGE) return
@@ -512,10 +513,17 @@ class MainHook : XposedModule() {
             x = (cx - sizePx / 2f).toInt()
             y = (cy - sizePx / 2f).toInt()
             // 允许进入摄像头切孔区域，且不被状态栏/导航栏 inset 推移
-            layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            setFitInsetsTypes(0)
-            setFitInsetsSides(0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                setFitInsetsTypes(0)
+                setFitInsetsSides(0)
+            }
         }
     }
 
@@ -529,47 +537,13 @@ class MainHook : XposedModule() {
         screenWidth: Int,
         density: Float,
     ): FloatArray {
-        val rect = findCutout(ctx)?.let(::cutoutRect)
+        val rect = CutoutCompat.findCutoutRect(ctx)
         return if (rect != null) {
             floatArrayOf(rect.exactCenterX(), rect.exactCenterY())
         } else {
             floatArrayOf(screenWidth / 2f, 24f * density)
         }
     }
-
-    /**
-     * 获取系统切孔信息。SystemUI 的 Application Context 不一定和 Display 关联，
-     * 因此优先走 DisplayManager；部分 ROM 只在 WindowMetrics 的 Insets 里暴露切孔。
-     */
-    private fun findCutout(ctx: Context): DisplayCutout? {
-        runCatching {
-            ctx.getSystemService(DisplayManager::class.java)
-                ?.getDisplay(Display.DEFAULT_DISPLAY)
-                ?.cutout
-        }.getOrNull()?.let { return it }
-        runCatching {
-            ctx.getSystemService(WindowManager::class.java)
-                ?.currentWindowMetrics
-                ?.windowInsets
-                ?.displayCutout
-        }.getOrNull()?.let { return it }
-        runCatching {
-            ctx.getSystemService(WindowManager::class.java)
-                ?.maximumWindowMetrics
-                ?.windowInsets
-                ?.displayCutout
-        }.getOrNull()?.let { return it }
-        return runCatching { ctx.display?.cutout }.getOrNull()
-    }
-
-    /** 取四边中第一个有效的切孔矩形 */
-    private fun cutoutRect(cutout: DisplayCutout?): Rect? =
-        listOfNotNull(
-            cutout?.boundingRectTop,
-            cutout?.boundingRectLeft,
-            cutout?.boundingRectRight,
-            cutout?.boundingRectBottom,
-        ).firstOrNull { it.width() > 0 && it.height() > 0 }
 
     /** 通过反射把配置推送到 CameraRingView */
     private fun applyViewConfig(view: View, cfg: BatteryConfig.Cfg) {

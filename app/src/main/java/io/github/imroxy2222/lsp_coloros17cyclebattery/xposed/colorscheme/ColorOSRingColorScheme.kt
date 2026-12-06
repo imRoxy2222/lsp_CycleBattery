@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -83,6 +84,7 @@ class ColorOSRingColorScheme : RingColorScheme {
             .onFailure { logMsg(Log.WARN, "start polling failed", it) }
     }
 
+    @Suppress("UnspecifiedRegisterReceiverFlag")
     override fun onContextAvailable(context: Context, onChanged: () -> Unit) {
         this.onChanged = onChanged
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -90,19 +92,21 @@ class ColorOSRingColorScheme : RingColorScheme {
         if (contextRegistered) return
         contextRegistered = true
         runCatching {
-            context.registerReceiver(
-                object : BroadcastReceiver() {
-                    override fun onReceive(context: Context?, intent: Intent?) {
-                        try {
-                            powerSaveMode = readPowerSaveMode(context)
-                            onChanged?.invoke()
-                        } catch (_: Throwable) {
-                        }
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    try {
+                        powerSaveMode = readPowerSaveMode(context)
+                        onChanged?.invoke()
+                    } catch (_: Throwable) {
                     }
-                },
-                IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
-                Context.RECEIVER_NOT_EXPORTED,
-            )
+                }
+            }
+            val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                context.registerReceiver(receiver, filter)
+            }
         }.onFailure { logMsg(Log.WARN, "register power save receiver failed", it) }
         onChanged()
     }

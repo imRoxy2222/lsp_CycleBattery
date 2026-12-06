@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.BatteryManager
+import android.os.Build
 import android.view.View
 import kotlin.math.roundToInt
 
@@ -172,27 +173,25 @@ class CameraRingView(context: Context) : View(context) {
         postInvalidate()
     }
 
+    @Suppress("UnspecifiedRegisterReceiverFlag")
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         try {
             val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
             // 系统广播，sticky 注册返回值即为当前电池状态
-            val sticky = context.registerReceiver(
-                batteryReceiver,
-                filter,
-                Context.RECEIVER_NOT_EXPORTED,
-            )
+            val sticky = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(
+                    batteryReceiver,
+                    filter,
+                    Context.RECEIVER_NOT_EXPORTED,
+                )
+            } else {
+                context.registerReceiver(batteryReceiver, filter)
+            }
             if (sticky != null) {
                 readBattery(sticky)
             }
         } catch (_: Throwable) {
-            try {
-                context.registerReceiver(
-                    batteryReceiver,
-                    IntentFilter(Intent.ACTION_BATTERY_CHANGED),
-                )
-            } catch (_: Throwable) {
-            }
         }
     }
 

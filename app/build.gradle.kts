@@ -84,7 +84,7 @@ android {
 
     defaultConfig {
         applicationId = "io.github.imroxy2222.lsp_coloros17cyclebattery"
-        minSdk = 35
+        minSdk = 27
         targetSdk = 37
         versionCode = commitCount
         versionName = releaseVersionName
