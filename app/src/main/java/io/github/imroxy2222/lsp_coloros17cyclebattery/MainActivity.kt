@@ -274,7 +274,9 @@ fun SettingsScreen() {
             }
         }
 
-        // ---------------- 三态颜色 ----------------
+        // ---------------- 状态颜色 ----------------
+        // 仅配色适配机型（如 ColorOS）提供 深色背景 / 省电模式 扩展颜色
+        val colorAdapted = remember { BatteryConfig.isRingColorAdapted() }
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -282,11 +284,20 @@ fun SettingsScreen() {
             ) {
                 Text("状态颜色", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 ColorRow(
-                    label = "普通状态",
+                    label = if (colorAdapted) "普通状态·浅色背景" else "普通状态",
                     current = cfg.colorNormal,
                 ) { c ->
                     cfg = cfg.copy(colorNormal = c)
                     commit { it.putInt(BatteryConfig.KEY_COLOR_NORMAL, c) }
+                }
+                if (colorAdapted) {
+                    ColorRow(
+                        label = "普通状态·深色背景",
+                        current = cfg.colorNormalDark,
+                    ) { c ->
+                        cfg = cfg.copy(colorNormalDark = c)
+                        commit { it.putInt(BatteryConfig.KEY_COLOR_NORMAL_DARK, c) }
+                    }
                 }
                 ColorRow(
                     label = "充电状态",
@@ -302,12 +313,30 @@ fun SettingsScreen() {
                     cfg = cfg.copy(colorLow = c)
                     commit { it.putInt(BatteryConfig.KEY_COLOR_LOW, c) }
                 }
+                if (colorAdapted) {
+                    ColorRow(
+                        label = "省电模式（未充电）",
+                        current = cfg.colorPowerSave,
+                    ) { c ->
+                        cfg = cfg.copy(colorPowerSave = c)
+                        commit { it.putInt(BatteryConfig.KEY_COLOR_POWER_SAVE, c) }
+                    }
+                }
                 ColorRow(
-                    label = "轨道（未充电部分）",
+                    label = if (colorAdapted) "轨道·浅色背景（未充电部分）" else "轨道（未充电部分）",
                     current = cfg.colorTrack,
                 ) { c ->
                     cfg = cfg.copy(colorTrack = c)
                     commit { it.putInt(BatteryConfig.KEY_COLOR_TRACK, c) }
+                }
+                if (colorAdapted) {
+                    ColorRow(
+                        label = "轨道·深色背景",
+                        current = cfg.colorTrackDark,
+                    ) { c ->
+                        cfg = cfg.copy(colorTrackDark = c)
+                        commit { it.putInt(BatteryConfig.KEY_COLOR_TRACK_DARK, c) }
+                    }
                 }
             }
         }

@@ -14,6 +14,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import dalvik.system.PathClassLoader
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.colorscheme.RingColorEnvironment
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.colorscheme.RingColorScheme
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.colorscheme.RingColorSchemes
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
@@ -70,6 +73,7 @@ class MainHook : XposedModule() {
     private var ringApplyConfig: Method? = null
     private var ringSetTopAppHides: Method? = null
     private var ringSetPolicyHidden: Method? = null
+    private var ringSetColorEnvironment: Method? = null
 
     /** 系统内部窗口类型（反射读取一次，失败回退到应用悬浮窗类型） */
     private val statusBarSubPanelType: Int by lazy {
@@ -100,6 +104,9 @@ class MainHook : XposedModule() {
 
     /** 当前机型适配的可见性策略（空表示仅全屏时隐藏） */
     private var visibilityPolicies: List<RingVisibilityPolicy> = emptyList()
+
+    /** 当前机型适配的配色方案（空表示使用通用四色，不随背景明暗变色） */
+    private var colorScheme: RingColorScheme? = null
 
     /** 按策略当前是否应隐藏电量环（悬浮窗重建时回放） */
     @Volatile
@@ -133,6 +140,7 @@ class MainHook : XposedModule() {
             registerPrefsListener()
             hostClassLoader = param.defaultClassLoader
             attachVisibilityPolicies(param.defaultClassLoader)
+            attachColorScheme(param.defaultClassLoader)
             hookApplicationCreate()
             hookCommandQueueTopAppHides()
         } catch (t: Throwable) {
@@ -148,6 +156,13 @@ class MainHook : XposedModule() {
         ringSetPolicyHidden = runCatching {
             cls.getMethod("setPolicyHidden", Boolean::class.javaPrimitiveType)
         }.getOrNull()
+        ringSetColorEnvironment = runCatching {
+            cls.getMethod(
+                "setColorEnvironment",
+                Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType,
+            )
+        }.getOrNull()
         ringApplyConfig = runCatching {
             cls.getMethod(
                 "applyConfig",
@@ -155,6 +170,9 @@ class MainHook : XposedModule() {
                 Float::class.javaPrimitiveType,
                 Float::class.javaPrimitiveType,
                 Float::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
                 Int::class.javaPrimitiveType,
                 Int::class.javaPrimitiveType,
                 Int::class.javaPrimitiveType,
@@ -187,6 +205,7 @@ class MainHook : XposedModule() {
                             val app = chain.getArg(0) as? Application
                             if (app != null) {
                                 appContext = app.applicationContext
+                                attachColorSchemeContext(app.applicationContext)
                                 syncOverlay(app.applicationContext)
                             }
                         } catch (t: Throwable) {
@@ -316,6 +335,73 @@ class MainHook : XposedModule() {
     }
 
     // ------------------------------------------------------------------
+    // 机型配色方案（RingColorScheme）
+    // ------------------------------------------------------------------
+
+    /**
+     * 按机型安装配色方案。与可见性策略一样，在 SystemUI 启动早期安装 Hook，
+     * 以便捕获宿主启动阶段创建的状态栏明暗分发器。
+     */
+    private fun attachColorScheme(hostClassLoader: ClassLoader) {
+        try {
+            val scheme = RingColorSchemes.forDevice()
+            if (scheme == null) {
+                log(Log.INFO, TAG, "no ring color scheme for this device")
+                return
+            }
+            runCatching { scheme.attach(this, hostClassLoader) { refreshColorEnvironment() } }
+                .onSuccess {
+                    colorScheme = scheme
+                    log(Log.INFO, TAG, "attached ring color scheme: ${scheme.name}")
+                }
+                .onFailure { log(Log.WARN, TAG, "attach color scheme ${scheme.name} failed", it) }
+        } catch (t: Throwable) {
+            log(Log.ERROR, TAG, "attach color scheme failed", t)
+        }
+    }
+
+    /** Application 上下文可用后，让配色方案注册需要 Context 的监听（如省电模式广播） */
+    private fun attachColorSchemeContext(ctx: Context) {
+        val scheme = colorScheme ?: return
+        runCatching { scheme.onContextAvailable(ctx) { refreshColorEnvironment() } }
+            .onFailure { log(Log.WARN, TAG, "attach color scheme context failed", it) }
+    }
+
+    /** 配色环境可能变化：切回主线程重算并推送给悬浮窗 */
+    private fun refreshColorEnvironment() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            pushColorEnvironment()
+        } else {
+            mainHandler.post { pushColorEnvironment() }
+        }
+    }
+
+    private fun pushColorEnvironment() {
+        val env = readColorEnvironment() ?: return
+        overlayView?.let { applyColorEnvironment(it, env) }
+    }
+
+    private fun readColorEnvironment(): RingColorEnvironment? =
+        colorScheme?.let { scheme ->
+            runCatching { scheme.currentEnvironment() }.getOrNull()
+        }
+
+    /** 悬浮窗（重新）创建时回放当前配色环境 */
+    private fun applyColorEnvironment(
+        view: View,
+        env: RingColorEnvironment? = readColorEnvironment(),
+    ) {
+        if (env == null) return
+        invokeRingMethod(
+            ringSetColorEnvironment,
+            view,
+            "apply color environment failed",
+            env.darkBackground == true,
+            env.powerSaveMode,
+        )
+    }
+
+    // ------------------------------------------------------------------
     // 悬浮窗管理
     // ------------------------------------------------------------------
 
@@ -376,6 +462,7 @@ class MainHook : XposedModule() {
         applyViewConfig(created, cfg)
         applyFullscreenState(created)
         applyPolicyHiddenState(created)
+        applyColorEnvironment(created)
     }
 
     /** 配置变化后按最新的环大小/偏移重排小窗口 */
@@ -460,9 +547,12 @@ class MainHook : XposedModule() {
             cfg.offsetYDp,
             cfg.strokeWidthDp,
             cfg.colorNormal,
+            cfg.colorNormalDark,
             cfg.colorCharging,
             cfg.colorLow,
+            cfg.colorPowerSave,
             cfg.colorTrack,
+            cfg.colorTrackDark,
             cfg.lowLevelThreshold,
         )
     }

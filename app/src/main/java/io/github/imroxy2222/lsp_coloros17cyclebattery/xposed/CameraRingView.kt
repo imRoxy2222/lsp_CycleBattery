@@ -46,17 +46,38 @@ class CameraRingView(context: Context) : View(context) {
     @Volatile
     private var colorNormal = 0xFFFFFFFF.toInt()
 
+    /** 深色背景下的普通色，仅配色适配机型使用 */
+    @Volatile
+    private var colorNormalDark = 0xFFFFFFFF.toInt()
+
     @Volatile
     private var colorCharging = 0xFF34C759.toInt()
 
     @Volatile
     private var colorLow = 0xFFFF3B30.toInt()
 
+    /** 省电模式色，仅配色适配机型使用 */
+    @Volatile
+    private var colorPowerSave = 0xFFFFAC26.toInt()
+
     @Volatile
     private var colorTrack = 0x1F000000
 
+    /** 深色背景下的轨道色，仅配色适配机型使用 */
+    @Volatile
+    private var colorTrackDark = 0x1EFFFFFF
+
     @Volatile
     private var lowLevelThreshold = 20
+
+    // ---- 配色环境：由机型配色适配（xposed.colorscheme）推送 ----
+    /** 环所在区域（状态栏/额头）背景是否为深色 */
+    @Volatile
+    private var darkBackground = false
+
+    /** 系统省电模式是否开启 */
+    @Volatile
+    private var powerSaveMode = false
 
     // ---- 电池状态 ----
     @Volatile
@@ -98,9 +119,12 @@ class CameraRingView(context: Context) : View(context) {
         offsetYDp: Float,
         strokeWidthDp: Float,
         colorNormal: Int,
+        colorNormalDark: Int,
         colorCharging: Int,
         colorLow: Int,
+        colorPowerSave: Int,
         colorTrack: Int,
+        colorTrackDark: Int,
         lowLevelThreshold: Int,
     ) {
         this.sizeDp = sizeDp
@@ -108,10 +132,24 @@ class CameraRingView(context: Context) : View(context) {
         this.offsetYDp = offsetYDp
         this.strokeWidthDp = strokeWidthDp
         this.colorNormal = colorNormal
+        this.colorNormalDark = colorNormalDark
         this.colorCharging = colorCharging
         this.colorLow = colorLow
+        this.colorPowerSave = colorPowerSave
         this.colorTrack = colorTrack
+        this.colorTrackDark = colorTrackDark
         this.lowLevelThreshold = lowLevelThreshold
+        postInvalidate()
+    }
+
+    /**
+     * 由 MainHook 通过反射调用：推送机型配色适配提供的环境。
+     * 非适配机型不会收到该调用，`darkBackground` / `powerSaveMode` 保持 false，
+     * 始终使用基础四色。
+     */
+    fun setColorEnvironment(darkBackground: Boolean, powerSaveMode: Boolean) {
+        this.darkBackground = darkBackground
+        this.powerSaveMode = powerSaveMode
         postInvalidate()
     }
 
@@ -212,7 +250,10 @@ class CameraRingView(context: Context) : View(context) {
 
         val color = when {
             charging -> colorCharging
+            // 省电模式优先于低电量（仿 Flyme：充电 > 省电 > 低电量 > 普通）
+            powerSaveMode -> colorPowerSave
             level <= lowLevelThreshold -> colorLow
+            darkBackground -> colorNormalDark
             else -> colorNormal
         }
 
@@ -220,7 +261,7 @@ class CameraRingView(context: Context) : View(context) {
 
         // 轨道：未充电部分绘制为灰色整圆（仿 Flyme），进度弧覆盖在上方
         trackPaint.strokeWidth = stroke
-        trackPaint.color = colorTrack
+        trackPaint.color = if (darkBackground) colorTrackDark else colorTrack
         if (level < 100) {
             canvas.drawCircle(cx, cy, radius, trackPaint)
         }

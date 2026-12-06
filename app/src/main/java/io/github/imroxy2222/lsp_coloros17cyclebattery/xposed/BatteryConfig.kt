@@ -1,6 +1,7 @@
 package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed
 
 import android.content.SharedPreferences
+import android.os.Build
 
 /**
  * 环形电量配置键与默认值。
@@ -18,9 +19,12 @@ object BatteryConfig {
     const val KEY_OFFSET_Y_DP = "offset_y_dp"
     const val KEY_STROKE_DP = "stroke_width_dp"
     const val KEY_COLOR_NORMAL = "color_normal"
+    const val KEY_COLOR_NORMAL_DARK = "color_normal_dark"
     const val KEY_COLOR_CHARGING = "color_charging"
     const val KEY_COLOR_LOW = "color_low"
+    const val KEY_COLOR_POWER_SAVE = "color_power_save"
     const val KEY_COLOR_TRACK = "color_track"
+    const val KEY_COLOR_TRACK_DARK = "color_track_dark"
     const val KEY_LOW_LEVEL = "low_level_threshold"
 
     const val DEFAULT_ENABLED = true
@@ -28,12 +32,39 @@ object BatteryConfig {
     const val DEFAULT_OFFSET_X_DP = 0f
     const val DEFAULT_OFFSET_Y_DP = 1.5f
     const val DEFAULT_STROKE_DP = 3.5f
-    const val DEFAULT_COLOR_NORMAL = 0xFF2196F3.toInt()
-    const val DEFAULT_COLOR_CHARGING = 0xFF31CA56.toInt()
-    const val DEFAULT_COLOR_LOW = 0xFF2196F3.toInt()
-    /** 未充电部分轨道色：半透明黑，叠加在任意壁纸上都接近 Flyme 的浅灰轨道 */
-    const val DEFAULT_COLOR_TRACK = 0x1F000000
-    const val DEFAULT_LOW_LEVEL = 30
+
+    /** 普通色：通用机型直接使用；适配机型表示浅色背景下的颜色（仿 Flyme 的蓝色） */
+    const val DEFAULT_COLOR_NORMAL = 0xFF088BFF.toInt()
+
+    /** 普通色·深色背景：仅适配机型使用（仿 Flyme 的白色） */
+    const val DEFAULT_COLOR_NORMAL_DARK = 0xFFFFFFFF.toInt()
+
+    const val DEFAULT_COLOR_CHARGING = 0xFF20D013.toInt()
+    const val DEFAULT_COLOR_LOW = 0xFFF6400F.toInt()
+
+    /** 省电模式色：仅适配机型使用 */
+    const val DEFAULT_COLOR_POWER_SAVE = 0xFFFFAC26.toInt()
+
+    /** 未充电部分轨道色：半透明黑（30/255），浅色背景下接近 Flyme 的浅灰轨道 */
+    const val DEFAULT_COLOR_TRACK = 0x1E000000
+
+    /** 未充电部分轨道色·深色背景：半透明白（30/255），仅适配机型使用 */
+    const val DEFAULT_COLOR_TRACK_DARK = 0x1EFFFFFF
+
+    const val DEFAULT_LOW_LEVEL = 10
+
+    /** 已具备配色适配能力的厂商（与 xposed.colorscheme 注册表保持一致） */
+    private val COLOR_SCHEME_BRANDS = setOf("oppo", "oneplus", "realme", "oplus")
+
+    /**
+     * 当前机型是否已适配配色（浅色/深色背景两套颜色 + 省电模式色）。
+     * 供模块 App 决定配置界面是否显示扩展颜色项，不依赖宿主 / libxposed 类。
+     */
+    fun isRingColorAdapted(): Boolean {
+        val brand = Build.BRAND.orEmpty().lowercase()
+        val manufacturer = Build.MANUFACTURER.orEmpty().lowercase()
+        return brand in COLOR_SCHEME_BRANDS || manufacturer in COLOR_SCHEME_BRANDS
+    }
 
     /** 电量环外径上下限（dp，圆心为摄像头切孔中心） */
     const val SIZE_MIN_DP = 20f
@@ -58,9 +89,12 @@ object BatteryConfig {
         val offsetYDp: Float = DEFAULT_OFFSET_Y_DP,
         val strokeWidthDp: Float = DEFAULT_STROKE_DP,
         val colorNormal: Int = DEFAULT_COLOR_NORMAL,
+        val colorNormalDark: Int = DEFAULT_COLOR_NORMAL_DARK,
         val colorCharging: Int = DEFAULT_COLOR_CHARGING,
         val colorLow: Int = DEFAULT_COLOR_LOW,
+        val colorPowerSave: Int = DEFAULT_COLOR_POWER_SAVE,
         val colorTrack: Int = DEFAULT_COLOR_TRACK,
+        val colorTrackDark: Int = DEFAULT_COLOR_TRACK_DARK,
         val lowLevelThreshold: Int = DEFAULT_LOW_LEVEL,
     )
 
@@ -73,9 +107,12 @@ object BatteryConfig {
         offsetYDp = prefs.getFloat(KEY_OFFSET_Y_DP, DEFAULT_OFFSET_Y_DP),
         strokeWidthDp = prefs.getFloat(KEY_STROKE_DP, DEFAULT_STROKE_DP),
         colorNormal = prefs.getInt(KEY_COLOR_NORMAL, DEFAULT_COLOR_NORMAL),
+        colorNormalDark = prefs.getInt(KEY_COLOR_NORMAL_DARK, DEFAULT_COLOR_NORMAL_DARK),
         colorCharging = prefs.getInt(KEY_COLOR_CHARGING, DEFAULT_COLOR_CHARGING),
         colorLow = prefs.getInt(KEY_COLOR_LOW, DEFAULT_COLOR_LOW),
+        colorPowerSave = prefs.getInt(KEY_COLOR_POWER_SAVE, DEFAULT_COLOR_POWER_SAVE),
         colorTrack = prefs.getInt(KEY_COLOR_TRACK, DEFAULT_COLOR_TRACK),
+        colorTrackDark = prefs.getInt(KEY_COLOR_TRACK_DARK, DEFAULT_COLOR_TRACK_DARK),
         lowLevelThreshold = prefs.getInt(KEY_LOW_LEVEL, DEFAULT_LOW_LEVEL),
     )
 }
