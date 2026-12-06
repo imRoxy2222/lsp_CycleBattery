@@ -22,6 +22,9 @@ interface RingVisibilityPolicy {
     /** 策略名称（仅用于日志） */
     val name: String
 
+    /** 该策略实现的适配功能（供模块界面展示） */
+    val feature: AdaptFeature
+
     /**
      * 安装监听。在 SystemUI 进程启动早期调用一次，此时 Application 上下文可能
      * 尚未创建，因此仅提供宿主类加载器；需要构造 Hook 时必须在这里完成，

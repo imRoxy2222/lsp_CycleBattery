@@ -3,6 +3,7 @@ package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.AdaptFeatures
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.RingVisibilityPolicy
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.hookConstructors
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.readField
@@ -40,6 +41,8 @@ class ColorOSFluidCloudPolicy : RingVisibilityPolicy {
     }
 
     override val name: String = "ColorOS-FluidCloud"
+
+    override val feature = AdaptFeatures.COLOROS_FLUID_CLOUD
 
     private var onChanged: (() -> Unit)? = null
 

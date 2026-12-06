@@ -3,6 +3,7 @@ package io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.AdaptFeatures
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.RingVisibilityPolicy
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.hookConstructors
 import io.github.imroxy2222.lsp_coloros17cyclebattery.xposed.adapt.PolicyReflect.invokeBoolean
@@ -43,6 +44,8 @@ class HyperOSShadePolicy : RingVisibilityPolicy {
     }
 
     override val name: String = "HyperOS-Shade"
+
+    override val feature = AdaptFeatures.HYPEROS_SHADE
 
     private var onChanged: (() -> Unit)? = null
 

@@ -265,6 +265,22 @@ fun SettingsScreen() {
                     )
                 }
 
+                SectionTitle("适配功能")
+                val adaptedFeatures = remember { BatteryConfig.adaptedFeatures() }
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    if (adaptedFeatures.isEmpty()) {
+                        FeatureRow(
+                            title = "无特殊适配功能，仅基础功能",
+                            summary = "当前系统 $systemOs 暂无机型专属适配，电量环仍可正常使用。",
+                        )
+                    } else {
+                        adaptedFeatures.forEachIndexed { index, feature ->
+                            if (index > 0) RowDivider()
+                            FeatureRow(title = feature.title, summary = feature.summary)
+                        }
+                    }
+                }
+
                 SectionTitle("外观")
                 Card(modifier = Modifier.fillMaxWidth()) {
                     SliderRow(
@@ -467,6 +483,28 @@ private fun SectionTitle(text: String) {
 @Composable
 private fun RowDivider() {
     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+}
+
+@Composable
+private fun FeatureRow(title: String, summary: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Text(
+            text = title,
+            style = MiuixTheme.textStyles.body1,
+            fontWeight = FontWeight.Medium,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = summary,
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onBackgroundVariant,
+            lineHeight = 20.sp,
+        )
+    }
 }
 
 @Composable
